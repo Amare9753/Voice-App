@@ -2,7 +2,7 @@ import { classifySection } from './classify';
 import { parseCommand } from './commands';
 import { suggestNormalization } from './normalize';
 import { parseStepModifications } from './protocol';
-import { addCommand, addTimer, addUtterance, setSectionLock, settleLatestTimer } from './session';
+import { addCommand, addTimer, addUtterance, applyElnTranscript, setSectionLock, settleLatestTimer } from './session';
 import type {
   CommandKind,
   CommandLog,
@@ -87,7 +87,15 @@ export function applyTranscript(record: SessionRecord, input: TranscriptInput, i
 
   const utterance = buildUtterance(record, input, command.voiceSection, ids.next());
   let next = addUtterance(record, utterance, input.endedAt);
-  if (record.protocol) {
+  if (record.eln) {
+    next = applyElnTranscript(next, {
+      rawText: input.rawText,
+      utteranceId: utterance.id,
+      startedAt: input.startedAt,
+      endedAt: input.endedAt,
+      nextId: () => ids.next(),
+    }, input.endedAt);
+  } else if (record.protocol) {
     const found = parseStepModifications({
       transcript: input.rawText,
       steps: record.protocol.steps,

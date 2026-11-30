@@ -9,6 +9,7 @@ export interface ReadProtocolResult {
   steps: ProtocolStep[];
   numbering: 'detected' | 'inferred';
   textSource: Protocol['textSource'];
+  text: string;
 }
 
 export async function readProtocolPdf(bytes: Uint8Array, fileName: string, nextId: () => string): Promise<ReadProtocolResult> {
@@ -54,6 +55,7 @@ export async function readProtocolPdf(bytes: Uint8Array, fileName: string, nextI
       steps,
       numbering: parsed.numbering,
       textSource,
+      text,
     };
   } finally {
     await task.destroy().catch(() => undefined);

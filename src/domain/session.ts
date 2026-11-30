@@ -1,10 +1,15 @@
+import { routeElnTranscript } from './eln';
 import { canonicalStep, findStep, snapshotFromProtocol } from './protocol';
 import type {
   CommandLog,
+  ElnBlock,
+  ElnDeviation,
+  ElnEntry,
   OcrSuggestion,
   Photo,
   Protocol,
   ProtocolStep,
+  ProtocolTemplate,
   SectionId,
   SectionLockSource,
   SessionRecord,
@@ -46,6 +51,7 @@ export function createEmptySession(input: { id: string; title: string; now: stri
     commands: [],
     protocol: null,
     modifications: [],
+    eln: null,
   };
 }
 
@@ -82,6 +88,111 @@ export function setSectionLock(
     },
     now,
   );
+}
+
+export function startElnEntry(record: SessionRecord, template: ProtocolTemplate, input: { entryId: string; project?: string; now: string }): SessionRecord {
+  ensureDraft(record);
+  const entry: ElnEntry = {
+    entryId: input.entryId,
+    project: input.project?.trim() ?? '',
+    recordedOn: input.now.slice(0, 10),
+    protocolReference: template.protocolReference,
+    templateId: template.id,
+    templateName: template.name,
+    builtin: template.builtin,
+    openSection: null,
+    preamble: template.preamble,
+    materials: template.materials.map((group) => ({ heading: group.heading, items: [...group.items] })),
+    steps: template.steps.map((step) => ({ ...step })),
+    table: template.table ? { title: template.table.title, headers: [...template.table.headers], rows: template.table.rows.map((row) => [...row]) } : null,
+    footnotes: [...template.footnotes],
+    blocks: [],
+    deviations: [],
+  };
+  return touch({ ...record, title: record.title === 'Bench note' || record.title === 'Untitled experiment' ? template.name : record.title, eln: entry }, input.now);
+}
+
+export function updateElnHeader(record: SessionRecord, patch: Partial<Pick<ElnEntry, 'entryId' | 'project' | 'recordedOn' | 'protocolReference'>>, now: string): SessionRecord {
+  ensureDraft(record);
+  if (!record.eln) return record;
+  return touch({ ...record, eln: { ...record.eln, ...patch } }, now);
+}
+
+export function editElnBlock(record: SessionRecord, blockId: string, patch: Partial<Pick<ElnBlock, 'section' | 'text'>>, now: string): SessionRecord {
+  ensureDraft(record);
+  if (!record.eln) return record;
+  return touch({
+    ...record,
+    eln: {
+      ...record.eln,
+      blocks: record.eln.blocks.map((block) => (block.id === blockId ? { ...block, ...patch } : block)),
+    },
+  }, now);
+}
+
+export function editElnDeviation(record: SessionRecord, deviationId: string, text: string, now: string): SessionRecord {
+  ensureDraft(record);
+  if (!record.eln) return record;
+  return touch({
+    ...record,
+    eln: {
+      ...record.eln,
+      deviations: record.eln.deviations.map((item) => (item.id === deviationId ? { ...item, text } : item)),
+    },
+  }, now);
+}
+
+export function assignElnDeviation(record: SessionRecord, deviationId: string, stepNumber: string | null, now: string): SessionRecord {
+  ensureDraft(record);
+  if (!record.eln) return record;
+  return touch({
+    ...record,
+    eln: {
+      ...record.eln,
+      deviations: record.eln.deviations.map((item) => (item.id === deviationId ? reassignDeviation(item, stepNumber, record.eln?.steps ?? []) : item)),
+    },
+  }, now);
+}
+
+function reassignDeviation(item: ElnDeviation, stepNumber: string | null, steps: ProtocolStep[]): ElnDeviation {
+  if (!stepNumber) return { ...item, stepNumber: null, status: 'unmatched' };
+  const match = findStep(steps, stepNumber);
+  if (!match) return { ...item, stepNumber: null, status: 'unmatched' };
+  const parsed = item.parsedStepNumber ? canonicalStep(item.parsedStepNumber) : null;
+  return {
+    ...item,
+    stepNumber: match.number,
+    status: parsed === canonicalStep(match.number) ? 'matched' : 'reassigned',
+  };
+}
+
+export function applyElnTranscript(record: SessionRecord, input: {
+  rawText: string;
+  utteranceId: string;
+  startedAt: string;
+  endedAt: string;
+  nextId: () => string;
+}, now: string): SessionRecord {
+  if (!record.eln) return record;
+  const routed = routeElnTranscript({
+    transcript: input.rawText,
+    openSection: record.eln.openSection,
+    steps: record.eln.steps,
+    materials: record.eln.materials,
+    utteranceId: input.utteranceId,
+    startedAt: input.startedAt,
+    endedAt: input.endedAt,
+    nextId: input.nextId,
+  });
+  return touch({
+    ...record,
+    eln: {
+      ...record.eln,
+      openSection: routed.openSection,
+      blocks: [...record.eln.blocks, ...routed.blocks],
+      deviations: [...record.eln.deviations, ...routed.deviations],
+    },
+  }, now);
 }
 
 export function attachProtocol(record: SessionRecord, protocol: Protocol, now: string): SessionRecord {
@@ -230,7 +341,14 @@ export function deleteUtterance(record: SessionRecord, utteranceId: string, now:
     .sort((a, b) => a.order - b.order)
     .map((utterance, index) => ({ ...utterance, order: index }));
   const modifications = record.modifications.filter((item) => item.utteranceId !== utteranceId);
-  return touch({ ...record, utterances, modifications }, now);
+  const eln = record.eln
+    ? {
+        ...record.eln,
+        blocks: record.eln.blocks.filter((item) => item.utteranceId !== utteranceId),
+        deviations: record.eln.deviations.filter((item) => item.utteranceId !== utteranceId),
+      }
+    : null;
+  return touch({ ...record, utterances, modifications, eln }, now);
 }
 
 export function addPhoto(record: SessionRecord, photo: Photo, now: string): SessionRecord {
@@ -395,6 +513,13 @@ export function signOffWarnings(record: SessionRecord): string[] {
   const labels = record.photos.flatMap((photo) => photo.suggestions).filter((item) => item.decision === 'pending').length;
   if (labels > 0) {
     warnings.push(`${labels} label suggestion${labels === 1 ? ' is' : 's are'} still pending.`);
+  }
+  const unmatchedEln = record.eln
+    ? record.eln.blocks.filter((block) => block.section === 'unmatched').length
+      + record.eln.deviations.filter((item) => !item.stepNumber).length
+    : 0;
+  if (unmatchedEln > 0) {
+    warnings.push(`${unmatchedEln} dictated line${unmatchedEln === 1 ? ' is' : 's are'} not in a notebook section or step. Assign ${unmatchedEln === 1 ? 'it' : 'them'} before you treat the entry as complete.`);
   }
   const unmatched = record.modifications.filter((item) => item.status === 'unmatched' || !item.stepNumber).length;
   if (unmatched > 0) {

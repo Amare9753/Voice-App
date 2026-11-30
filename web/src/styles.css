@@ -193,6 +193,16 @@ ol.steps li { font-size: 16px; }
 .paper p { margin: 0 0 8px; font-size: 16px; }
 .paper-meta { color: var(--muted); font-size: 14px; }
 .paper-gap { height: 8px; }
+.deviation {
+  background: #f4f4f4;
+  border: 1px solid #9aa0a6;
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.deviation p { margin: 0; font-style: italic; }
 .paper .mod {
   margin: 8px 0 12px;
   padding: 10px 12px;

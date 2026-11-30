@@ -294,6 +294,13 @@ export function Capture({ id }: { id: string }) {
         <button type="button" className="ghost" onClick={() => go({ name: 'home' })}>Sessions</button>
         <button type="button" onClick={() => go({ name: 'review', id: record.id })}>Review</button>
       </div>
+      {record.eln ? (
+        <article className="card">
+          <p className="kicker">Entry {record.eln.entryId}</p>
+          <strong>{record.eln.templateName}</strong>
+          <p className="meta">Say Objective, Observations, Results, or Conclusion. Name a step to record a deviation.</p>
+        </article>
+      ) : null}
       {record.protocol ? (
         <article className="card">
           <p className="kicker">Protocol</p>

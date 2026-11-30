@@ -29,6 +29,7 @@ import { useNotebook } from '../notebook';
 import { go } from '../route';
 import { shareSession } from '../share';
 import { DocumentView } from './DocumentView';
+import { ElnPanel } from './ElnPanel';
 import { transcribeSamples } from '../speech/whisperWeb';
 
 export function Review({ id }: { id: string }) {
@@ -144,6 +145,14 @@ export function Review({ id }: { id: string }) {
         <button type="button" className="ghost" onClick={() => go({ name: 'home' })}>Sessions</button>
       </div>
       <h1>{record.title}</h1>
+      <ElnPanel
+        record={record}
+        commit={commit}
+        setRecord={setRecord}
+        signed={record.status === 'signed'}
+        busy={busy}
+        onExport={(format) => void exportAs(format, 'entry')}
+      />
       <p>Transcript and structured draft. Edits are yours. Suggestions stay pending until you accept them.</p>
       {message ? <p className="banner warn">{message}</p> : null}
       {record.status === 'signed' ? (

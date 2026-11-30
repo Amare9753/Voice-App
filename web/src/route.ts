@@ -5,7 +5,9 @@ export type Route =
   | { name: 'vocabulary' }
   | { name: 'model' }
   | { name: 'protocols'; sessionId: string | null }
-  | { name: 'protocol'; id: string; sessionId: string | null };
+  | { name: 'protocol'; id: string; sessionId: string | null }
+  | { name: 'templates' }
+  | { name: 'template'; id: string };
 
 export function parseHash(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
@@ -13,6 +15,8 @@ export function parseHash(hash: string): Route {
   if ((name === 'capture' || name === 'review') && id) return { name, id };
   if (name === 'protocols') return { name, sessionId: id === 'for' && link ? link : null };
   if (name === 'protocol' && id) return { name, id, sessionId: link === 'for' && sessionId ? sessionId : null };
+  if (name === 'templates') return { name };
+  if (name === 'template' && id) return { name, id };
   if (name === 'vocabulary' || name === 'model') return { name };
   return { name: 'home' };
 }
@@ -20,7 +24,8 @@ export function parseHash(hash: string): Route {
 export function go(route: Route): void {
   let hash = '#/';
   if (route.name === 'capture' || route.name === 'review') hash = `#/${route.name}/${encodeURIComponent(route.id)}`;
-  else if (route.name === 'vocabulary' || route.name === 'model') hash = `#/${route.name}`;
+  else if (route.name === 'vocabulary' || route.name === 'model' || route.name === 'templates') hash = `#/${route.name}`;
+  else if (route.name === 'template') hash = `#/template/${encodeURIComponent(route.id)}`;
   else if (route.name === 'protocols') hash = route.sessionId ? `#/protocols/for/${encodeURIComponent(route.sessionId)}` : '#/protocols';
   else if (route.name === 'protocol') {
     hash = route.sessionId
