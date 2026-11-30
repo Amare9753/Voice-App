@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Capture } from './pages/Capture';
-import { Home } from './pages/Home';
+import { EntryMock } from './pages/EntryMock';
 import { ModelPage } from './pages/Model';
+import { NotebookHome } from './pages/NotebookHome';
 import { ProtocolEditor, Protocols } from './pages/Protocols';
+import { RecordMock } from './pages/RecordMock';
 import { Review } from './pages/Review';
+import { SettingsPage } from './pages/Settings';
 import { TemplateEditor, Templates } from './pages/Templates';
 import { VocabularyPage } from './pages/Vocabulary';
 import { NotebookProvider } from './notebook';
 import { parseHash, type Route } from './route';
+import { AppShell } from './shell/AppShell';
 
 export function App() {
   const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash));
@@ -17,7 +21,7 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  let page = <Home />;
+  let page = <NotebookHome />;
   if (route.name === 'capture') page = <Capture id={route.id} />;
   if (route.name === 'review') page = <Review id={route.id} />;
   if (route.name === 'vocabulary') page = <VocabularyPage />;
@@ -26,10 +30,13 @@ export function App() {
   if (route.name === 'protocol') page = <ProtocolEditor id={route.id} sessionId={route.sessionId} />;
   if (route.name === 'templates') page = <Templates />;
   if (route.name === 'template') page = <TemplateEditor id={route.id} />;
+  if (route.name === 'record') page = <RecordMock />;
+  if (route.name === 'settings') page = <SettingsPage />;
+  if (route.name === 'entry') page = <EntryMock id={route.id} phase={route.phase} />;
 
   return (
     <NotebookProvider>
-      {page}
+      <AppShell route={route}>{page}</AppShell>
     </NotebookProvider>
   );
 }

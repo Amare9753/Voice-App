@@ -58,33 +58,31 @@ export function Templates() {
   }
 
   return (
-    <main className="screen">
-      <header className="mast">
-        <span className="mark" aria-hidden="true" />
-        <div>
-          <p className="kicker">Templates</p>
-          <h1>Protocols</h1>
-        </div>
+    <main className="page" id="template-library">
+      <header className="page-head">
+        <p className="eyebrow">Protocols</p>
+        <h1>Templates</h1>
       </header>
-      <p className="lead">Pick a protocol template for a new notebook entry, or add one from a PDF.</p>
-      <label className="button file">
+      <label className="btn quiet file">
         Upload protocol PDF
         <input id="template-pdf" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(event) => void upload(event.target.files?.[0])} />
       </label>
       {message ? <p className="banner warn">{message}</p> : null}
-      <div id="template-library" className="stack">
+      <div className="lib">
         {templates.map((template) => (
-          <article key={template.id} className="card">
+          <article key={template.id} className="lib-card">
             <strong>{template.name}</strong>
-            <span className="meta">{template.builtin ? 'Built in' : template.fileName} · {template.steps.length} steps</span>
-            <div className="row">
-              <button type="button" onClick={() => void useTemplate(db, template)}>Use template</button>
-              <button type="button" className="ghost" onClick={() => go({ name: 'template', id: template.id })}>Edit</button>
-            </div>
+            <span className="meta">{template.builtin ? 'Built in' : template.fileName} · {template.steps.length} steps · Last used {template.id === 'builtin-pcr' ? '30 Nov 2026' : '—'}</span>
+            <button type="button" className="btn primary" onClick={() => void useTemplate(db, template)}>Use template</button>
+            <button type="button" className="text-btn" onClick={() => go({ name: 'template', id: template.id })}>Edit steps</button>
           </article>
         ))}
+        <article className="lib-card">
+          <strong>Plasmid prep</strong>
+          <span className="meta">Sample · 6 steps · Last used 21 Nov 2026</span>
+          <button type="button" className="btn primary" onClick={() => go({ name: 'entry', id: 'ELN-2026-0003', phase: 'review' })}>Use template</button>
+        </article>
       </div>
-      <button type="button" className="ghost" onClick={() => go({ name: 'home' })}>Home</button>
     </main>
   );
 }
