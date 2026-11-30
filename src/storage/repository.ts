@@ -1,4 +1,4 @@
-import type { VocabularyEntry } from '../domain/types';
+import type { Protocol, ProtocolSnapshot, StepModification, VocabularyEntry } from '../domain/types';
 import type {
   CommandLog,
   OcrSuggestion,
@@ -25,6 +25,8 @@ interface SessionRow {
   active_section: string | null;
   section_lock_source: string | null;
   recording_mode: SessionRecord['recordingMode'];
+  protocol_json: string | null;
+  modifications_json: string | null;
 }
 
 interface UtteranceRow {
@@ -98,6 +100,9 @@ export class SessionRepository {
 
   async init(): Promise<void> {
     await this.db.exec(SCHEMA);
+    await addColumn(this.db, 'sessions', 'protocol_json', 'TEXT');
+    await addColumn(this.db, 'sessions', 'modifications_json', 'TEXT');
+    await addColumn(this.db, 'protocols', 'numbering', "TEXT DEFAULT 'detected'");
   }
 
   async listSessions(): Promise<SessionSummary[]> {
@@ -143,6 +148,8 @@ export class SessionRepository {
       activeSection: (row.active_section as SectionId | null) ?? null,
       sectionLockSource: (row.section_lock_source as SectionLockSource | null) ?? null,
       recordingMode: row.recording_mode,
+      protocol: parseJson<ProtocolSnapshot>(row.protocol_json),
+      modifications: parseJson<StepModification[]>(row.modifications_json) ?? [],
       utterances: utterances.map(mapUtterance),
       photos: photos.map((photo) => mapPhoto(photo, suggestions.filter((item) => item.photo_id === photo.id))),
       timers: timers.map(mapTimer),
@@ -155,8 +162,8 @@ export class SessionRepository {
       await this.db.run(
         `INSERT INTO sessions (
            id, title, created_at, updated_at, status, signed_at, signed_by, sign_off_statement,
-           active_section, section_lock_source, recording_mode
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           active_section, section_lock_source, recording_mode, protocol_json, modifications_json
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            title = excluded.title,
            updated_at = excluded.updated_at,
@@ -166,7 +173,9 @@ export class SessionRepository {
            sign_off_statement = excluded.sign_off_statement,
            active_section = excluded.active_section,
            section_lock_source = excluded.section_lock_source,
-           recording_mode = excluded.recording_mode`,
+           recording_mode = excluded.recording_mode,
+           protocol_json = excluded.protocol_json,
+           modifications_json = excluded.modifications_json`,
         [
           record.id,
           record.title,
@@ -179,6 +188,8 @@ export class SessionRepository {
           record.activeSection,
           record.sectionLockSource,
           record.recordingMode,
+          record.protocol ? JSON.stringify(record.protocol) : null,
+          JSON.stringify(record.modifications ?? []),
         ],
       );
       await this.db.run('DELETE FROM commands WHERE session_id = ?', [record.id]);
@@ -304,12 +315,88 @@ export class SessionRepository {
     return row?.value ?? null;
   }
 
+  async listProtocols(): Promise<Protocol[]> {
+    const rows = await this.db.all<ProtocolRow>('SELECT * FROM protocols ORDER BY updated_at DESC');
+    return rows.map(mapProtocol);
+  }
+
+  async saveProtocol(protocol: Protocol): Promise<void> {
+    await this.db.run(
+      `INSERT INTO protocols (id, title, file_name, created_at, updated_at, text_source, numbering, intro, steps_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         title = excluded.title,
+         file_name = excluded.file_name,
+         updated_at = excluded.updated_at,
+         text_source = excluded.text_source,
+         numbering = excluded.numbering,
+         intro = excluded.intro,
+         steps_json = excluded.steps_json`,
+      [
+        protocol.id,
+        protocol.title,
+        protocol.fileName,
+        protocol.createdAt,
+        protocol.updatedAt,
+        protocol.textSource,
+        protocol.numbering,
+        protocol.intro,
+        JSON.stringify(protocol.steps),
+      ],
+    );
+  }
+
+  async deleteProtocol(id: string): Promise<void> {
+    await this.db.run('DELETE FROM protocols WHERE id = ?', [id]);
+  }
+
   async setSetting(key: string, value: string): Promise<void> {
     await this.db.run(
       `INSERT INTO settings (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
       [key, value],
     );
+  }
+}
+
+interface ProtocolRow {
+  id: string;
+  title: string;
+  file_name: string;
+  created_at: string;
+  updated_at: string;
+  text_source: Protocol['textSource'];
+  numbering: Protocol['numbering'] | null;
+  intro: string;
+  steps_json: string;
+}
+
+function mapProtocol(row: ProtocolRow): Protocol {
+  return {
+    id: row.id,
+    title: row.title,
+    fileName: row.file_name,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    textSource: row.text_source,
+    numbering: row.numbering === 'inferred' ? 'inferred' : 'detected',
+    intro: row.intro,
+    steps: JSON.parse(row.steps_json),
+  };
+}
+
+function parseJson<T>(value: string | null | undefined): T | null {
+  if (!value) return null;
+  return JSON.parse(value) as T;
+}
+
+async function addColumn(db: SqlDb, table: string, column: string, type: string): Promise<void> {
+  try {
+    await db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/duplicate column/i.test(message)) return;
+    throw error;
   }
 }
 

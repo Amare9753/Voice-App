@@ -120,11 +120,11 @@ export default function ReviewScreen() {
     }
   }
 
-  async function exportAs(format: ExportFormat) {
+  async function exportAs(format: ExportFormat, document: 'record' | 'audit' | 'protocol' = 'record') {
     if (!record) return;
     setBusy(true);
     try {
-      await shareSession(record, format, includeAudio);
+      await shareSession(record, format, includeAudio, document);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Export failed.');
     } finally {
@@ -160,18 +160,30 @@ export default function ReviewScreen() {
         {record.status === 'signed' ? (
           <View style={styles.stack}>
             <Banner text={`Signed by ${record.signedBy} at ${record.signedAt}`} />
+            <Text style={styles.lead}>Record</Text>
+            <View style={styles.row}>
+              <View style={styles.half}><BigButton label="PDF" disabled={busy} onPress={() => void exportAs('pdf', 'record')} /></View>
+              <View style={styles.half}><BigButton label="Markdown" disabled={busy} onPress={() => void exportAs('markdown', 'record')} /></View>
+            </View>
+            <View style={styles.row}>
+              <View style={styles.half}><BigButton label="DOCX" disabled={busy} onPress={() => void exportAs('docx', 'record')} /></View>
+              <View style={styles.half}><BigButton label="JSON" disabled={busy} onPress={() => void exportAs('json', 'record')} /></View>
+            </View>
+            <Text style={styles.lead}>Audit</Text>
             <View style={styles.switchRow}>
               <Text style={styles.switchLabel}>Include raw audio</Text>
               <Switch value={includeAudio} onValueChange={setIncludeAudio} />
             </View>
             <View style={styles.row}>
-              <View style={styles.half}><BigButton label="PDF" disabled={busy} onPress={() => void exportAs('pdf')} /></View>
-              <View style={styles.half}><BigButton label="Markdown" disabled={busy} onPress={() => void exportAs('markdown')} /></View>
+              <View style={styles.half}><BigButton label="Audit PDF" disabled={busy} onPress={() => void exportAs('pdf', 'audit')} /></View>
+              <View style={styles.half}><BigButton label="Audit Markdown" disabled={busy} onPress={() => void exportAs('markdown', 'audit')} /></View>
             </View>
-            <View style={styles.row}>
-              <View style={styles.half}><BigButton label="DOCX" disabled={busy} onPress={() => void exportAs('docx')} /></View>
-              <View style={styles.half}><BigButton label="ELN JSON" disabled={busy} onPress={() => void exportAs('json')} /></View>
-            </View>
+            {record.protocol ? (
+              <View style={styles.row}>
+                <View style={styles.half}><BigButton label="Protocol PDF" disabled={busy} onPress={() => void exportAs('pdf', 'protocol')} /></View>
+                <View style={styles.half}><BigButton label="Protocol Markdown" disabled={busy} onPress={() => void exportAs('markdown', 'protocol')} /></View>
+              </View>
+            ) : null}
             <BigButton label="Reopen draft" color={theme.danger} onPress={() => void commit(reopenSession(record, new Date().toISOString()))} />
           </View>
         ) : (

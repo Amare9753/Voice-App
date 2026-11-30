@@ -7,12 +7,15 @@ import { acceptNormalization, addPhoto, decideOcrSuggestion, signOff } from '../
 import { createEmptySession } from '../domain/session';
 import { vocabularyFromSeed } from '../domain/vocabulary';
 import { buildExportZip } from './bundle';
-import { renderDocx } from './docx';
-import { toElnDocument, renderElnJson } from './eln';
+import { renderAuditDocx, renderDocx, renderProtocolDocx } from './docx';
+import { renderAuditJson, renderElnJson, renderProtocolJson, toAuditDocument, toProtocolDocument, toRecordDocument } from './eln';
 import { ExportBlockedError } from './gate';
-import { renderMarkdown } from './markdown';
-import { renderPdf } from './pdf';
+import { renderAuditMarkdown, renderMarkdown, renderProtocolMarkdown } from './markdown';
+import { renderAuditPdf, renderPdf, renderProtocolPdf } from './pdf';
 import { toPdfSafeText } from './pdfSafe';
+import { attachProtocol, assignModification } from '../domain/session';
+import { stepsFromDrafts } from '../domain/protocol';
+import type { Protocol } from '../domain/types';
 
 const NOW = '2026-04-02T15:04:00.000Z';
 
@@ -58,28 +61,26 @@ describe('exporters', () => {
     await expect(renderDocx(record, { includeAudio: false })).rejects.toBeInstanceOf(ExportBlockedError);
   });
 
-  it('writes the accepted researcher text and provenance in all four formats', async () => {
+  it('keeps the signed record free of source lines and timestamps, and puts those in the audit', async () => {
     const record = await signedRecord();
-    const json = toElnDocument(record, { includeAudio: true });
-    expect(json.schema).toBe('core-capture.eln.v1');
-    expect(json.experiment.signOff.signedBy).toBe('A. Rivera');
+    const json = toRecordDocument(record);
+    expect(json.schema).toBe('core-capture.record.v1');
+    expect(json.author).toBe('A. Rivera');
     const observation = json.sections.find((section) => section.id === 'observation');
     expect(observation?.elnRole).toBe('observations');
-    expect(observation?.entries[0].text).toContain('5 µL');
-    expect(observation?.entries[0].rawText).toContain('five microliters');
-    expect(observation?.entries[0].source.utteranceId).toBe(record.utterances[0].id);
-    expect(observation?.entries[0].source.audio?.fileName).toBe(`audio/${record.utterances[0].id}.wav`);
-    expect(json.provenance[0].utteranceId).toBe(record.utterances[0].id);
-    expect(json.photos[0].acceptedLabels).toEqual([
-      { kind: 'lot', value: 'AB-12', evidence: 'Lot AB-12' },
-    ]);
-    expect(json.photos[0].pendingSuggestionsOmitted).toBe(1);
+    expect(observation?.text.join('\n')).toContain('5 µL');
+    expect(JSON.stringify(json)).not.toContain('five microliters');
+    expect(JSON.stringify(json)).not.toContain(record.utterances[0].id);
+    expect(JSON.stringify(json)).not.toContain(NOW);
+    expect(json.photos[0].labels).toEqual([{ kind: 'lot', value: 'AB-12' }]);
+    expect(JSON.stringify(json.photos)).not.toContain('Cat Q1');
 
     const markdown = renderMarkdown(record, { includeAudio: true });
     expect(markdown).toContain('# Gel extraction');
     expect(markdown).toContain('5 µL');
-    expect(markdown).toContain(`Source utterance \`${record.utterances[0].id}\``);
-    expect(markdown).toContain('Heard: observation: five microliters showed two bands');
+    expect(markdown).not.toContain('Source utterance');
+    expect(markdown).not.toContain('Heard:');
+    expect(markdown).not.toContain(NOW);
     expect(markdown).not.toContain('Cat Q1');
 
     const pdf = await renderPdf(record, { includeAudio: false });
@@ -89,15 +90,120 @@ describe('exporters', () => {
     expect(pdfText).toContain('Gel extraction');
     expect(pdfText).toContain('A. Rivera');
     expect(pdfText).toContain('5 µL');
+    expect(pdfText).not.toContain('Source utterance');
+    expect(pdfText).not.toContain(NOW);
 
     const docx = await renderDocx(record, { includeAudio: true });
     expect(docx[0]).toBe(0x50);
     expect(docx[1]).toBe(0x4b);
-    const zip = await JSZip.loadAsync(docx);
-    const documentXml = await zip.file('word/document.xml')?.async('string');
+    const documentXml = await (await JSZip.loadAsync(docx)).file('word/document.xml')?.async('string');
     expect(documentXml).toContain('Gel extraction');
     expect(documentXml).toContain('5 µL');
-    expect(documentXml).toContain(record.utterances[0].id);
+    expect(documentXml).not.toContain(record.utterances[0].id);
+
+    const audit = toAuditDocument(record, { includeAudio: true });
+    expect(audit.schema).toBe('core-capture.audit.v1');
+    expect(audit.experiment.signedAt).toBe(NOW);
+    expect(audit.utterances[0].rawText).toContain('five microliters');
+    expect(audit.utterances[0].id).toBe(record.utterances[0].id);
+    expect(audit.utterances[0].audio?.fileName).toBe(`audio/${record.utterances[0].id}.wav`);
+    expect(audit.photos[0].suggestions.find((item) => item.value === 'Q1')?.decision).toBe('pending');
+    const auditMarkdown = renderAuditMarkdown(record, { includeAudio: true });
+    expect(auditMarkdown).toContain(`Source utterance ${record.utterances[0].id}`);
+    expect(auditMarkdown).toContain('Heard: observation: five microliters showed two bands');
+    expect(auditMarkdown).toContain(NOW);
+    const auditPdf = pdfPlainText(await renderAuditPdf(record, { includeAudio: false }));
+    expect(auditPdf).toContain(record.utterances[0].id);
+    expect(auditPdf).toContain(NOW);
+    const auditDocx = await (await JSZip.loadAsync(await renderAuditDocx(record, { includeAudio: true }))).file('word/document.xml')?.async('string');
+    expect(auditDocx).toContain(record.utterances[0].id);
+    expect(renderAuditJson(record, { includeAudio: false })).toContain(record.createdAt);
+  });
+
+  it('writes a protocol document with modifications and no provenance', async () => {
+    let record = await signedRecord();
+    record = {
+      ...record,
+      status: 'draft',
+      signedAt: null,
+      signedBy: null,
+      signOffStatement: null,
+    };
+    const protocol: Protocol = {
+      id: 'proto-1',
+      title: 'Lysis protocol',
+      fileName: 'lysis.pdf',
+      createdAt: NOW,
+      updatedAt: NOW,
+      textSource: 'pdf-text',
+      numbering: 'detected',
+      intro: 'Keep the lysate cold.',
+      steps: stepsFromDrafts([
+        { number: '1', text: 'Add 5 mL lysis buffer.' },
+        { number: '4', text: 'Record the recovered volume.' },
+      ], sequentialIds('pstep').next),
+    };
+    record = attachProtocol(record, protocol, NOW);
+    record = {
+      ...record,
+      modifications: [{
+        id: 'mod-1',
+        utteranceId: record.utterances[0].id,
+        stepNumber: null,
+        parsedStepNumber: '9',
+        text: 'used the backup tube',
+        sourceText: 'used the backup tube',
+        rawText: 'step 9, used the backup tube',
+        startedAt: NOW,
+        endedAt: NOW,
+        status: 'unmatched',
+      }, {
+        id: 'mod-2',
+        utteranceId: record.utterances[0].id,
+        stepNumber: '4',
+        parsedStepNumber: '4',
+        text: 'used 10 mL instead of 5 mL',
+        sourceText: 'used 10 mL instead of 5 mL',
+        rawText: 'step 4, I used 10 mL instead of 5 mL',
+        startedAt: NOW,
+        endedAt: NOW,
+        status: 'matched',
+      }],
+    };
+    record = assignModification(record, 'mod-1', '1', NOW);
+    record = signOff(record, { name: 'A. Rivera', now: NOW });
+
+    const protocolJson = toProtocolDocument(record);
+    expect(protocolJson.schema).toBe('core-capture.protocol.v1');
+    expect(protocolJson.steps[0].modifications).toEqual(['used the backup tube']);
+    expect(protocolJson.steps[1].modifications).toEqual(['used 10 mL instead of 5 mL']);
+    expect(JSON.stringify(protocolJson)).not.toContain(NOW);
+    expect(JSON.stringify(protocolJson)).not.toContain('lysis.pdf');
+    expect(JSON.stringify(protocolJson)).not.toContain(record.utterances[0].id);
+
+    const markdown = renderProtocolMarkdown(record);
+    expect(markdown).toContain('# Lysis protocol');
+    expect(markdown).toContain('Add 5 mL lysis buffer.');
+    expect(markdown).toContain('> Modification: used the backup tube');
+    expect(markdown).toContain('> Modification: used 10 mL instead of 5 mL');
+    expect(markdown).not.toContain(NOW);
+    expect(markdown).not.toContain('lysis.pdf');
+    expect(markdown).not.toContain('Source');
+
+    const pdfText = pdfPlainText(await renderProtocolPdf(record));
+    expect(pdfText).toContain('Modification: used 10 mL instead of 5 mL');
+    expect(pdfText).toContain('Record the recovered volume.');
+    expect(pdfText).not.toContain(NOW);
+    expect(pdfText).not.toContain('lysis.pdf');
+
+    const docx = await (await JSZip.loadAsync(await renderProtocolDocx(record))).file('word/document.xml')?.async('string');
+    expect(docx).toContain('Modification: used 10 mL instead of 5 mL');
+    expect(docx).not.toContain(NOW);
+    expect(renderProtocolJson(record)).not.toContain('signedAt');
+    const audit = renderAuditMarkdown(record, { includeAudio: false });
+    expect(audit).toContain('File lysis.pdf');
+    expect(audit).toContain('parsed step 9');
+    expect(audit).toContain(NOW);
   });
 
   it('bundles an audio attachment beside the JSON record', async () => {

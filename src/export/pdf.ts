@@ -1,90 +1,67 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
-import { SECTION_LABELS, SECTIONS } from '../domain/types';
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import type { SessionRecord } from '../domain/types';
-import { formatDuration } from '../domain/duration';
-import { assertSigned } from './gate';
-import type { ExportOptions } from './eln';
 import { toPdfSafeText } from './pdfSafe';
+import { auditLines, protocolLines, recordLines, type DocumentLine, type ExportOptions } from './documents';
 
-export async function renderPdf(record: SessionRecord, options: ExportOptions): Promise<Uint8Array> {
-  assertSigned(record);
+export async function renderPdf(record: SessionRecord, _options: ExportOptions): Promise<Uint8Array> {
+  return renderLines(recordLines(record), 'Record');
+}
+
+export async function renderAuditPdf(record: SessionRecord, options: ExportOptions): Promise<Uint8Array> {
+  return renderLines(auditLines(record, options), 'Audit');
+}
+
+export async function renderProtocolPdf(record: SessionRecord): Promise<Uint8Array> {
+  return renderLines(protocolLines(record), 'Protocol');
+}
+
+async function renderLines(lines: DocumentLine[], footerLabel: string): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const italic = await doc.embedFont(StandardFonts.HelveticaOblique);
   const pageWidth = 612;
   const pageHeight = 792;
   const margin = 54;
-  const bodySize = 11;
-  const lineHeight = 15;
   let page = doc.addPage([pageWidth, pageHeight]);
   let y = pageHeight - margin;
   let pageNumber = 1;
+  const accent = rgb(0.055, 0.42, 0.34);
 
-  const draw = (text: string, size: number, weight: 'regular' | 'bold' = 'regular') => {
-    const face = weight === 'bold' ? bold : font;
+  const draw = (text: string, size: number, face: PDFFont, color = rgb(0.1, 0.1, 0.1), gap = 4) => {
     const safe = toPdfSafeText(text);
-    const words = safe.split(/\s+/).filter((word, index, all) => word.length > 0 || all.length === 1);
-    const lines = wrap(words.length ? words : [''], face, size, pageWidth - margin * 2);
-    for (const line of lines) {
-      if (y < margin + lineHeight) {
-        stampFooter(page, font, pageNumber, pageWidth, margin);
+    const words = safe.split(/\s+/).filter(Boolean);
+    const wrapped = wrap(words.length ? words : [''], face, size, pageWidth - margin * 2);
+    for (const line of wrapped) {
+      if (y < margin + 16) {
+        stampFooter(page, font, footerLabel, pageNumber, pageWidth, margin);
         pageNumber += 1;
         page = doc.addPage([pageWidth, pageHeight]);
         y = pageHeight - margin;
       }
-      page.drawText(line, { x: margin, y, size, font: face, color: rgb(0.1, 0.1, 0.1) });
-      y -= lineHeight;
+      page.drawText(line, { x: margin, y, size, font: face, color });
+      y -= size + 4;
     }
+    y -= gap;
   };
 
-  draw(record.title, 18, 'bold');
-  y -= 4;
-  draw(`Signed by ${record.signedBy} at ${record.signedAt}`, 10);
-  draw(record.signOffStatement ?? '', 10);
-  y -= 6;
-  draw('Researcher text only. Unaccepted suggestions are not written as fact.', 10);
-  y -= 8;
-
-  for (const section of SECTIONS) {
-    const entries = record.utterances.filter((utterance) => utterance.section === section).sort((a, b) => a.order - b.order);
-    if (entries.length === 0) continue;
-    draw(SECTION_LABELS[section], 14, 'bold');
-    entries.forEach((entry, index) => {
-      draw(`${index + 1}. ${entry.startedAt}`, 10, 'bold');
-      draw(entry.authoredText, bodySize);
-      const audio = options.includeAudio && entry.audioUri ? ` Audio audio/${entry.id}.wav.` : '';
-      draw(
-        `Source ${entry.id}. Tag ${entry.sectionSource}. Heard: ${entry.rawText}.${audio}`,
-        9,
-      );
-      y -= 4;
-    });
-    y -= 6;
-  }
-
-  if (record.timers.length > 0) {
-    draw('Timers', 14, 'bold');
-    for (const timer of record.timers) {
-      draw(`${timer.label}: ${formatDuration(timer.durationMs)}, ${timer.status}, ${timer.source}, command ${timer.commandId ?? 'none'}`, 11);
+  for (const line of lines) {
+    if (line.kind === 'blank') {
+      y -= 8;
+      continue;
     }
+    if (line.kind === 'title') draw(line.text, 18, bold, rgb(0.07, 0.08, 0.09), 8);
+    else if (line.kind === 'heading') draw(line.text, 13, bold, rgb(0.07, 0.08, 0.09), 4);
+    else if (line.kind === 'modification') draw(line.text, 12, italic, accent, 6);
+    else if (line.kind === 'meta') draw(line.text, 10, italic, rgb(0.28, 0.3, 0.33), 2);
+    else draw(line.text, 11, font, rgb(0.1, 0.1, 0.1), 3);
   }
 
-  if (record.photos.length > 0) {
-    y -= 6;
-    draw('Photos', 14, 'bold');
-    for (const photo of record.photos) {
-      draw(`${photo.capturedAt} ${photo.caption}`, 11);
-      for (const suggestion of photo.suggestions.filter((item) => item.decision === 'accepted')) {
-        draw(`Accepted ${suggestion.kind} ${suggestion.value} from "${suggestion.evidence}"`, 10);
-      }
-    }
-  }
-
-  stampFooter(page, font, pageNumber, pageWidth, margin);
+  stampFooter(page, font, footerLabel, pageNumber, pageWidth, margin);
   return doc.save();
 }
 
-function wrap(words: string[], font: { widthOfTextAtSize: (text: string, size: number) => number }, size: number, width: number): string[] {
+function wrap(words: string[], font: PDFFont, size: number, width: number): string[] {
   const lines: string[] = [];
   let current = '';
   for (const word of words) {
@@ -100,19 +77,13 @@ function wrap(words: string[], font: { widthOfTextAtSize: (text: string, size: n
   return lines.length ? lines : [''];
 }
 
-function stampFooter(
-  page: { drawText: (text: string, args: object) => void },
-  font: { widthOfTextAtSize: (text: string, size: number) => number },
-  pageNumber: number,
-  pageWidth: number,
-  margin: number,
-): void {
-  const label = `Core Capture local record  ${pageNumber}`;
-  page.drawText(label, {
-    x: pageWidth - margin - font.widthOfTextAtSize(label, 9),
+function stampFooter(page: PDFPage, font: PDFFont, label: string, pageNumber: number, pageWidth: number, margin: number): void {
+  const text = `${label}  ${pageNumber}`;
+  page.drawText(text, {
+    x: pageWidth - margin - font.widthOfTextAtSize(text, 9),
     y: 28,
     size: 9,
     font,
-    color: rgb(0.3, 0.3, 0.3),
+    color: rgb(0.45, 0.48, 0.52),
   });
 }

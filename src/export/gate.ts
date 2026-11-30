@@ -11,3 +11,9 @@ export function assertSigned(record: SessionRecord): void {
     throw new ExportBlockedError();
   }
 }
+
+export class ProtocolMissingError extends Error {
+  constructor() {
+    super('This record has no protocol.');
+  }
+}

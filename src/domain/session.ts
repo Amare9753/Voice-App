@@ -1,10 +1,14 @@
+import { canonicalStep, findStep, snapshotFromProtocol } from './protocol';
 import type {
   CommandLog,
   OcrSuggestion,
   Photo,
+  Protocol,
+  ProtocolStep,
   SectionId,
   SectionLockSource,
   SessionRecord,
+  StepModification,
   TimerEvent,
   Utterance,
 } from './types';
@@ -40,6 +44,8 @@ export function createEmptySession(input: { id: string; title: string; now: stri
     photos: [],
     timers: [],
     commands: [],
+    protocol: null,
+    modifications: [],
   };
 }
 
@@ -76,6 +82,45 @@ export function setSectionLock(
     },
     now,
   );
+}
+
+export function attachProtocol(record: SessionRecord, protocol: Protocol, now: string): SessionRecord {
+  ensureDraft(record);
+  return touch({ ...record, protocol: snapshotFromProtocol(protocol), modifications: [] }, now);
+}
+
+export function updateProtocolSteps(record: SessionRecord, steps: ProtocolStep[], now: string): SessionRecord {
+  ensureDraft(record);
+  if (!record.protocol) return record;
+  return touch({ ...record, protocol: { ...record.protocol, steps } }, now);
+}
+
+export function editModification(record: SessionRecord, modificationId: string, text: string, now: string): SessionRecord {
+  ensureDraft(record);
+  return touch({
+    ...record,
+    modifications: record.modifications.map((item) => (item.id === modificationId ? { ...item, text } : item)),
+  }, now);
+}
+
+export function assignModification(record: SessionRecord, modificationId: string, stepNumber: string | null, now: string): SessionRecord {
+  ensureDraft(record);
+  return touch({
+    ...record,
+    modifications: record.modifications.map((item) => (item.id === modificationId ? reassign(item, stepNumber, record.protocol?.steps ?? []) : item)),
+  }, now);
+}
+
+function reassign(item: StepModification, stepNumber: string | null, steps: ProtocolStep[]): StepModification {
+  if (!stepNumber) return { ...item, stepNumber: null, status: 'unmatched' };
+  const match = findStep(steps, stepNumber);
+  if (!match) return { ...item, stepNumber: null, status: 'unmatched' };
+  const parsed = item.parsedStepNumber ? canonicalStep(item.parsedStepNumber) : null;
+  return {
+    ...item,
+    stepNumber: match.number,
+    status: parsed === canonicalStep(match.number) ? 'matched' : 'reassigned',
+  };
 }
 
 export function addUtterance(record: SessionRecord, utterance: Utterance, now: string): SessionRecord {
@@ -184,7 +229,8 @@ export function deleteUtterance(record: SessionRecord, utteranceId: string, now:
     .filter((utterance) => utterance.id !== utteranceId)
     .sort((a, b) => a.order - b.order)
     .map((utterance, index) => ({ ...utterance, order: index }));
-  return touch({ ...record, utterances }, now);
+  const modifications = record.modifications.filter((item) => item.utteranceId !== utteranceId);
+  return touch({ ...record, utterances, modifications }, now);
 }
 
 export function addPhoto(record: SessionRecord, photo: Photo, now: string): SessionRecord {
@@ -349,6 +395,10 @@ export function signOffWarnings(record: SessionRecord): string[] {
   const labels = record.photos.flatMap((photo) => photo.suggestions).filter((item) => item.decision === 'pending').length;
   if (labels > 0) {
     warnings.push(`${labels} label suggestion${labels === 1 ? ' is' : 's are'} still pending.`);
+  }
+  const unmatched = record.modifications.filter((item) => item.status === 'unmatched' || !item.stepNumber).length;
+  if (unmatched > 0) {
+    warnings.push(`${unmatched} dictated note${unmatched === 1 ? ' is' : 's are'} not attached to a protocol step. Assign ${unmatched === 1 ? 'it' : 'them'} or ${unmatched === 1 ? 'it stays' : 'they stay'} in the audit only.`);
   }
   return warnings;
 }

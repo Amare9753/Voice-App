@@ -1,4 +1,4 @@
-import { createWriteStream, existsSync, mkdirSync, copyFileSync, statSync } from 'node:fs';
+import { cpSync, createWriteStream, existsSync, mkdirSync, copyFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
@@ -25,6 +25,11 @@ copy(join(root, 'node_modules', 'tesseract.js', 'dist', 'worker.min.js'), join(t
 const core = join(root, 'node_modules', 'tesseract.js-core');
 copy(join(core, 'tesseract-core-simd-lstm.wasm.js'), join(tessDir, 'tesseract-core-simd-lstm.wasm.js'));
 copy(join(core, 'tesseract-core-simd-lstm.wasm'), join(tessDir, 'tesseract-core-simd-lstm.wasm'));
+
+const pdfRoot = join(root, 'node_modules', 'pdfjs-dist');
+cpSync(join(pdfRoot, 'cmaps'), join(publicDir, 'pdfjs', 'cmaps'), { recursive: true });
+cpSync(join(pdfRoot, 'standard_fonts'), join(publicDir, 'pdfjs', 'standard_fonts'), { recursive: true });
+copy(join(pdfRoot, 'build', 'pdf.worker.min.mjs'), join(publicDir, 'pdfjs', 'pdf.worker.min.mjs'));
 
 const trained = join(publicDir, 'tessdata', 'eng.traineddata.gz');
 if (!existsSync(trained) || statSync(trained).size < 1000) {

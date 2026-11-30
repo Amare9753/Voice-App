@@ -40,6 +40,23 @@ describe('indexeddb notebook', () => {
     expect(await reopened.getSetting('whisperReady')).toBe('1');
     expect((await reopened.listSessions())[0]).toMatchObject({ id: 'web-1', status: 'signed', utteranceCount: 1 });
 
+    const protocol = {
+      id: 'proto-1',
+      title: 'Lysis',
+      fileName: 'lysis.pdf',
+      createdAt: '2026-04-02T12:00:00.000Z',
+      updatedAt: '2026-04-02T12:00:00.000Z',
+      textSource: 'pdf-text' as const,
+      numbering: 'detected' as const,
+      intro: '',
+      steps: [{ id: 'st-1', number: '1', text: 'Add buffer.', order: 0, sourceNumber: '1', sourceText: 'Add buffer.' }],
+    };
+    await reopened.saveProtocol(protocol);
+    expect(await reopened.listProtocols()).toEqual([protocol]);
+    expect(await reopened.getProtocol('proto-1')).toEqual(protocol);
+    await reopened.deleteProtocol('proto-1');
+    expect(await reopened.listProtocols()).toEqual([]);
+
     await reopened.deleteSession('web-1');
     expect(await reopened.getSession('web-1')).toBeNull();
     expect(await reopened.getBlob('audio', 'utt')).toBeNull();

@@ -22,7 +22,21 @@ CREATE TABLE IF NOT EXISTS sessions (
   sign_off_statement TEXT,
   active_section TEXT,
   section_lock_source TEXT,
-  recording_mode TEXT NOT NULL
+  recording_mode TEXT NOT NULL,
+  protocol_json TEXT,
+  modifications_json TEXT
+);
+
+CREATE TABLE IF NOT EXISTS protocols (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  text_source TEXT NOT NULL,
+  numbering TEXT NOT NULL,
+  intro TEXT NOT NULL,
+  steps_json TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS utterances (

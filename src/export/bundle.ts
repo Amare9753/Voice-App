@@ -18,10 +18,13 @@ export function fileSlug(title: string): string {
 
 export type ExportFormat = 'pdf' | 'markdown' | 'docx' | 'json';
 
-export function exportFileName(title: string, format: ExportFormat): string {
+export type ExportDocument = 'record' | 'audit' | 'protocol';
+
+export function exportFileName(title: string, format: ExportFormat, document: ExportDocument = 'record'): string {
   const slug = fileSlug(title);
   const extension = format === 'markdown' ? 'md' : format === 'json' ? 'json' : format;
-  return `${slug}.${extension}`;
+  const suffix = document === 'record' ? '' : `-${document}`;
+  return `${slug}${suffix}.${extension}`;
 }
 
 export function exportMimeType(format: ExportFormat): string {
