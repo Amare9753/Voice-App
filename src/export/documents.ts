@@ -62,6 +62,21 @@ export function auditLines(record: SessionRecord, options: ExportOptions): Docum
     { kind: 'meta', text: `Signed by ${record.signedBy} at ${record.signedAt}` },
     { kind: 'meta', text: record.signOffStatement ?? '' },
   ];
+  if (record.eln) {
+    lines.push(
+      { kind: 'heading', text: 'Lab notebook entry' },
+      { kind: 'body', text: `Entry ${record.eln.entryId}` },
+      { kind: 'body', text: `Template ${record.eln.templateName}` },
+      { kind: 'body', text: `Protocol reference ${record.eln.protocolReference}` },
+      { kind: 'body', text: `Recorded on ${record.eln.recordedOn}` },
+    );
+    for (const block of record.eln.blocks) {
+      lines.push({ kind: 'body', text: `${block.startedAt}–${block.endedAt} ${block.section}. Source utterance ${block.utteranceId}. Heard: ${block.rawText}` });
+    }
+    for (const item of record.eln.deviations) {
+      lines.push({ kind: 'body', text: `${item.startedAt}–${item.endedAt} deviation ${item.status}, parsed step ${item.parsedStepNumber ?? 'none'}, assigned step ${item.stepNumber ?? 'none'}. Source utterance ${item.utteranceId}. Heard: ${item.rawText}` });
+    }
+  }
   if (record.protocol) {
     lines.push(
       { kind: 'heading', text: 'Protocol' },

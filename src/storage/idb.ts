@@ -1,7 +1,7 @@
-import type { Protocol, SessionRecord, SessionSummary, VocabularyEntry } from '../domain/types';
+import type { Protocol, ProtocolTemplate, SessionRecord, SessionSummary, VocabularyEntry } from '../domain/types';
 
 const DB_NAME = 'core-capture';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export type BlobKind = 'audio' | 'photo';
 
@@ -11,6 +11,7 @@ interface NotebookStores {
   settings: string;
   blobs: Uint8Array;
   protocols: Protocol;
+  templates: ProtocolTemplate;
 }
 
 export class NotebookDb {
@@ -29,6 +30,7 @@ export class NotebookDb {
         if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings');
         if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs');
         if (!db.objectStoreNames.contains('protocols')) db.createObjectStore('protocols', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('templates')) db.createObjectStore('templates', { keyPath: 'id' });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -56,6 +58,7 @@ export class NotebookDb {
       ...record,
       protocol: record.protocol ?? null,
       modifications: record.modifications ?? [],
+      eln: record.eln ?? null,
     };
   }
 
@@ -92,6 +95,24 @@ export class NotebookDb {
     const existing = await this.listVocabulary();
     if (existing.length > 0) return;
     await this.saveVocabulary(entries);
+  }
+
+  async listTemplates(): Promise<ProtocolTemplate[]> {
+    const templates = await this.getAll<ProtocolTemplate>('templates');
+    return templates.sort((a, b) => Number(b.builtin) - Number(a.builtin) || a.name.localeCompare(b.name));
+  }
+
+  async saveTemplate(template: ProtocolTemplate): Promise<void> {
+    const tx = this.db().transaction('templates', 'readwrite');
+    await finish(tx, () => {
+      tx.objectStore('templates').put(template);
+    });
+  }
+
+  async deleteTemplate(id: string): Promise<void> {
+    const template = await this.get<ProtocolTemplate>('templates', id);
+    if (template?.builtin) throw new Error('The built-in PCR template stays in the library.');
+    await this.delete('templates', id);
   }
 
   async listProtocols(): Promise<Protocol[]> {

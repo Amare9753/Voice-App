@@ -175,6 +175,77 @@ export interface StepModification {
   status: ModificationStatus;
 }
 
+export interface MaterialGroup {
+  heading: string;
+  items: string[];
+}
+
+export interface ProtocolTable {
+  title: string;
+  headers: string[];
+  rows: string[][];
+}
+
+export interface ProtocolTemplate {
+  id: string;
+  name: string;
+  builtin: boolean;
+  fileName: string;
+  protocolReference: string;
+  textSource: 'builtin' | 'pdf-text' | 'ocr';
+  createdAt: string;
+  updatedAt: string;
+  body: string;
+  preamble: string;
+  materials: MaterialGroup[];
+  steps: ProtocolStep[];
+  table: ProtocolTable | null;
+  footnotes: string[];
+}
+
+export type ElnSectionId = 'objective' | 'materials' | 'procedure' | 'observations' | 'results' | 'conclusion';
+
+export interface ElnBlock {
+  id: string;
+  section: ElnSectionId | 'unmatched';
+  text: string;
+  rawText: string;
+  utteranceId: string;
+  startedAt: string;
+  endedAt: string;
+}
+
+export interface ElnDeviation {
+  id: string;
+  utteranceId: string;
+  stepNumber: string | null;
+  parsedStepNumber: string | null;
+  text: string;
+  rawText: string;
+  startedAt: string;
+  endedAt: string;
+  status: 'matched' | 'unmatched' | 'reassigned';
+  materialItem: string | null;
+}
+
+export interface ElnEntry {
+  entryId: string;
+  project: string;
+  recordedOn: string;
+  protocolReference: string;
+  templateId: string;
+  templateName: string;
+  builtin: boolean;
+  openSection: ElnSectionId | null;
+  preamble: string;
+  materials: MaterialGroup[];
+  steps: ProtocolStep[];
+  table: ProtocolTable | null;
+  footnotes: string[];
+  blocks: ElnBlock[];
+  deviations: ElnDeviation[];
+}
+
 export interface SessionRecord extends Session {
   utterances: Utterance[];
   photos: Photo[];
@@ -182,6 +253,7 @@ export interface SessionRecord extends Session {
   commands: CommandLog[];
   protocol: ProtocolSnapshot | null;
   modifications: StepModification[];
+  eln: ElnEntry | null;
 }
 
 export interface SessionSummary {

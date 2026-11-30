@@ -13,6 +13,8 @@ const REPLACEMENTS: Record<string, string> = {
   '”': '"',
   '×': 'x',
   '−': '-',
+  '→': '->',
+  '•': '-',
 };
 
 export function toPdfSafeText(text: string): string {

@@ -18,7 +18,7 @@ export function fileSlug(title: string): string {
 
 export type ExportFormat = 'pdf' | 'markdown' | 'docx' | 'json';
 
-export type ExportDocument = 'record' | 'audit' | 'protocol';
+export type ExportDocument = 'record' | 'audit' | 'protocol' | 'entry';
 
 export function exportFileName(title: string, format: ExportFormat, document: ExportDocument = 'record'): string {
   const slug = fileSlug(title);

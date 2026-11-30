@@ -4,6 +4,7 @@ import type { SessionRecord } from '../../domain/types';
 import { buildExportZip, exportFileName, exportMimeType, fileSlug, type ExportDocument, type ExportFormat } from '../../export/bundle';
 import { renderAuditDocx, renderDocx, renderProtocolDocx } from '../../export/docx';
 import { renderAuditJson, renderElnJson, renderProtocolJson } from '../../export/eln';
+import { renderElnEntryDocx, renderElnEntryJson, renderElnEntryMarkdown, renderElnEntryPdf } from '../../export/elnEntry';
 import { renderAuditMarkdown, renderMarkdown, renderProtocolMarkdown } from '../../export/markdown';
 import { renderAuditPdf, renderPdf, renderProtocolPdf } from '../../export/pdf';
 
@@ -51,6 +52,12 @@ async function renderFormat(
     if (format === 'pdf') return renderAuditPdf(record, options);
     if (format === 'docx') return renderAuditDocx(record, options);
     const text = format === 'markdown' ? renderAuditMarkdown(record, options) : renderAuditJson(record, options);
+    return new TextEncoder().encode(text);
+  }
+  if (document === 'entry') {
+    if (format === 'pdf') return renderElnEntryPdf(record);
+    if (format === 'docx') return renderElnEntryDocx(record);
+    const text = format === 'markdown' ? renderElnEntryMarkdown(record) : renderElnEntryJson(record);
     return new TextEncoder().encode(text);
   }
   if (document === 'protocol') {

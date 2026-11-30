@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { builtinPcrTemplate, PCR_TEMPLATE_ID } from '@core/domain/pcrTemplate';
 import { vocabularyFromSeed } from '@core/domain/vocabulary';
 import { NotebookDb } from '@core/storage/idb';
 
@@ -18,6 +19,12 @@ export function NotebookProvider({ children }: { children: ReactNode }) {
     const notebook = new NotebookDb();
     void notebook.open()
       .then(() => notebook.seedVocabulary(vocabularyFromSeed()))
+      .then(async () => {
+        const templates = await notebook.listTemplates();
+        if (!templates.some((template) => template.id === PCR_TEMPLATE_ID)) {
+          await notebook.saveTemplate(builtinPcrTemplate());
+        }
+      })
       .then(() => setDb(notebook))
       .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : 'Could not open the notebook.'));
   }, []);

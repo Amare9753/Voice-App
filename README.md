@@ -37,7 +37,7 @@ The service worker checks for a new version when you open the app on Wi-Fi, then
 
 1. Connect to Wi-Fi.
 2. Swipe Core Capture away in the app switcher so it is fully closed.
-3. Open the home-screen icon and leave it in the foreground for a few seconds. The footer should read `0.3.1`.
+3. Open the home-screen icon and leave it in the foreground for a few seconds. The footer should read `0.4.0`.
 4. If it still shows the old screen, close it again and open it once more.
 5. If that still fails, open https://amare9753.github.io/Voice-App/ in Safari, pull down to refresh, then reopen the home-screen icon. Removing and re-adding the icon does not erase the notebook, as long as you do not clear Safari website data for that site.
 
@@ -72,7 +72,7 @@ Expo is a practical fit here because one TypeScript codebase targets iOS and And
 - Timers from the buttons or from `start timer 5 minutes`, `timer 90 seconds`, `start timer 1 hour 30 minutes lysis`, `stop timer`, and `cancel timer`. A local notification fires when a timer ends, and the event is stored on the session.
 - Photos of gels, plates, screens, and labels. Accepted lot and catalog suggestions are included in the export. Pending ones are not treated as fact.
 - Review screen: edit text, highlight low-confidence lines (confidence under 0.75 when the recognizer reports one), accept or reject wording suggestions, retag, reorder within a section, replay the audio span when a clip exists, and sign before export.
-- Upload a protocol PDF. The phone reads the text locally, splits numbered steps (`1.`, `1)`, `Step 1`, `2.1`), and lets you edit, merge, split, and renumber them before reuse. A scan with no text layer is read with the on-device OCR already used for labels.
+- Upload a protocol PDF, or start from the built-in PCR template. A new notebook entry keeps that protocol's materials and steps, routes Objective, Observations, Results, and Conclusion by spoken keyword, and places step deviations under the step and at the top of Observations. The entry PDF is the lab-notebook page. Times and source lines stay in the audit.
 - Dictate changes by step: `step 4, I used 10 mL instead of 5 mL`, `step four`, `step 2.1`, or `steps 3 and 5`. Each note is attached to that step. Text that does not match a step stays visible so you can assign it. Nothing is dropped.
 - Export three documents, each with its own PDF, Markdown, DOCX, and JSON buttons, after you sign. The record and the protocol document contain the signed text only. Times, file names, and the original transcript are in the separate audit. On a protocol, each modified step is followed by `Modification: …`. **Include raw audio** belongs to the audit.
 
