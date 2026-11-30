@@ -101,6 +101,18 @@ export function deviationLabel(item: Pick<ElnDeviation, 'stepNumber' | 'text'>):
   return item.stepNumber ? `Deviation from step ${item.stepNumber}: ${item.text}` : `Deviation: ${item.text}`;
 }
 
+export function materialDeviationLabel(item: Pick<ElnDeviation, 'stepNumber' | 'text'>): string {
+  return item.stepNumber ? `Deviation (step ${item.stepNumber}): ${item.text}` : `Deviation: ${item.text}`;
+}
+
+export function capitalizeFirstLetter(text: string): string {
+  const chars = Array.from(text);
+  const index = chars.findIndex((char) => /\p{L}/u.test(char));
+  if (index < 0) return text;
+  chars[index] = chars[index].toLocaleUpperCase('en-US');
+  return chars.join('');
+}
+
 export function nextEntryId(existing: string[], year: number): string {
   let max = 0;
   const pattern = new RegExp(`^ELN-${year}-(\\d+)$`);
