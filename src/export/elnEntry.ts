@@ -1,6 +1,7 @@
+import fontkit from '@pdf-lib/fontkit';
 import { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from 'docx';
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
-import { calendarDate, deviationLabel } from '../domain/eln';
+import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import { calendarDate, capitalizeFirstLetter, deviationLabel, materialDeviationLabel } from '../domain/eln';
 import type { ElnBlock, ElnDeviation, MaterialGroup, ProtocolTable, SessionRecord } from '../domain/types';
 import { assertSigned } from './gate';
 import { toPdfSafeText } from './pdfSafe';
@@ -29,7 +30,7 @@ export function elnEntryView(record: SessionRecord): ElnEntryView {
   assertSigned(record);
   if (!record.eln) throw new Error('This record has no lab-notebook entry.');
   const entry = record.eln;
-  const deviations = entry.deviations.filter((item) => item.stepNumber);
+  const deviations = orderedDeviations(entry.deviations);
   return {
     entryId: entry.entryId,
     project: entry.project,
@@ -42,7 +43,7 @@ export function elnEntryView(record: SessionRecord): ElnEntryView {
     materials: entry.materials.map((group) => ({
       heading: group.heading,
       items: group.items,
-      notes: group.items.map((item) => deviations.filter((deviation) => deviation.materialItem === item).map((deviation) => deviationLabel(deviation))),
+      notes: group.items.map((item) => deviations.filter((deviation) => deviation.materialItem === item).map((deviation) => materialDeviationLabel(deviation))),
     })),
     steps: entry.steps.map((step) => ({
       number: step.number,
@@ -51,7 +52,7 @@ export function elnEntryView(record: SessionRecord): ElnEntryView {
     })),
     table: entry.table,
     footnotes: entry.footnotes,
-    deviationSummary: entry.deviations.map((item) => summaryLine(item)),
+    deviationSummary: deviations.map((item) => summaryLine(item)),
     observations: texts(entry.blocks, 'observations'),
     results: texts(entry.blocks, 'results'),
     conclusion: texts(entry.blocks, 'conclusion'),
@@ -77,8 +78,8 @@ export function renderElnEntryMarkdown(record: SessionRecord): string {
   for (const group of view.materials) {
     lines.push(`### ${group.heading}`, '');
     group.items.forEach((item, index) => {
-      lines.push(`- ${item}`);
-      for (const note of group.notes[index] ?? []) lines.push(`  - ${note}`);
+      lines.push(`• ${item}`);
+      for (const note of group.notes[index] ?? []) lines.push(`  ${note}`);
     });
     lines.push('');
   }
@@ -96,13 +97,9 @@ export function renderElnEntryMarkdown(record: SessionRecord): string {
     for (const note of view.footnotes) lines.push(note);
     lines.push('');
   }
-  lines.push('## 5. Observations', '');
-  if (view.deviationSummary.length) {
-    lines.push('Protocol deviations', '');
-    for (const line of view.deviationSummary) lines.push(`- ${line}`);
-    lines.push('');
-  }
-  lines.push(...paragraphs(view.observations));
+  lines.push('## 5. Observations', '', 'Protocol deviations', '');
+  for (const line of view.deviationSummary) lines.push(`- ${line}`);
+  lines.push('', 'General observations', '', ...paragraphs(view.observations));
   lines.push('## 6. Results', '', ...paragraphs(view.results));
   lines.push('## 7. Conclusion', '', ...paragraphs(view.conclusion));
   lines.push(
@@ -144,7 +141,7 @@ export async function renderElnEntryDocx(record: SessionRecord): Promise<Uint8Ar
   for (const group of view.materials) {
     children.push(new Paragraph({ text: group.heading, heading: HeadingLevel.HEADING_2 }));
     group.items.forEach((item, index) => {
-      children.push(new Paragraph({ text: item }));
+      children.push(new Paragraph({ text: `• ${item}` }));
       for (const note of group.notes[index] ?? []) children.push(italic(note));
     });
   }
@@ -165,10 +162,9 @@ export async function renderElnEntryDocx(record: SessionRecord): Promise<Uint8Ar
     for (const note of view.footnotes) children.push(italic(note));
   }
   children.push(new Paragraph({ text: '5. Observations', heading: HeadingLevel.HEADING_1 }));
-  if (view.deviationSummary.length) {
-    children.push(new Paragraph({ text: 'Protocol deviations' }));
-    for (const line of view.deviationSummary) children.push(new Paragraph({ text: line }));
-  }
+  children.push(new Paragraph({ text: 'Protocol deviations' }));
+  for (const line of view.deviationSummary) children.push(new Paragraph({ text: line }));
+  children.push(new Paragraph({ text: 'General observations' }));
   for (const text of view.observations) children.push(new Paragraph({ text }));
   children.push(new Paragraph({ text: '6. Results', heading: HeadingLevel.HEADING_1 }));
   for (const text of view.results) children.push(new Paragraph({ text }));
@@ -191,30 +187,60 @@ export async function renderElnEntryDocx(record: SessionRecord): Promise<Uint8Ar
 export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Array> {
   const view = elnEntryView(record);
   const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.TimesRoman);
-  const bold = await doc.embedFont(StandardFonts.TimesRomanBold);
-  const italic = await doc.embedFont(StandardFonts.TimesRomanItalic);
+  doc.registerFontkit(fontkit);
+  const regularBytes = await loadFont(regularFontUrl);
+  const boldBytes = await loadFont(boldFontUrl);
+  const italicBytes = await loadFont(italicFontUrl);
+  const faces = {
+    regular: fontkit.create(regularBytes),
+    bold: fontkit.create(boldBytes),
+    italic: fontkit.create(italicBytes),
+  };
+  const font = await doc.embedFont(regularBytes);
+  const bold = await doc.embedFont(boldBytes);
+  const italic = await doc.embedFont(italicBytes);
+  const keep = new Map<PDFFont, ReturnType<typeof fontkit.create>>([
+    [font, faces.regular],
+    [bold, faces.bold],
+    [italic, faces.italic],
+  ]);
+  const encode = (text: string, face: PDFFont) => glyphsFor(keep.get(face) ?? faces.regular, text);
   const pageWidth = 612;
   const pageHeight = 792;
   const margin = 54;
-  const headerHeight = 176;
+  const continuationHeader = 22;
   const ink = rgb(0.08, 0.08, 0.08);
   const grey = rgb(0.28, 0.28, 0.28);
   const line = rgb(0.35, 0.35, 0.35);
   const pages: PDFPage[] = [];
   let page = doc.addPage([pageWidth, pageHeight]);
   pages.push(page);
-  let y = pageHeight - margin - headerHeight - 18;
-
   const contentWidth = () => pageWidth - margin * 2;
+  const headerRows: Array<[string, string]> = [
+    ['Notebook / Entry ID', view.entryId],
+    ['Project', view.project || ''],
+    ['Experiment title', view.title],
+    ['Date', view.date],
+    ['Author', view.author],
+    ['Protocol reference', view.protocolReference],
+    ['Page', 'Page 1 of 1'],
+  ];
+  let page1Header = 14;
+  for (const row of headerRows) {
+    const valueLines = wrap(encode(row[1] || ' ', font).split(/\s+/).filter(Boolean), font, 9, contentWidth() - 168);
+    page1Header += Math.max(valueLines.length, 1) * 12 + 2;
+  }
+  const contentTop = (index: number) => pageHeight - margin - (index === 0 ? page1Header : continuationHeader) - 12;
+  let y = contentTop(0);
+
   const ensure = (height: number) => {
     if (y - height >= margin + 28) return;
     page = doc.addPage([pageWidth, pageHeight]);
     pages.push(page);
-    y = pageHeight - margin - headerHeight - 18;
+    y = contentTop(pages.length - 1);
   };
   const draw = (text: string, size: number, face: PDFFont, color = ink, gap = 3) => {
-    const words = toPdfSafeText(text).split(/\s+/).filter(Boolean);
+    const words = encode(text, face).split(/\s+/).filter(Boolean);
     const wrapped = wrap(words.length ? words : [''], face, size, contentWidth());
     for (const row of wrapped) {
       ensure(size + 4);
@@ -233,7 +259,7 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
     const face = italic;
     const size = 10;
     const inner = contentWidth() - 16;
-    const rows = wrap(toPdfSafeText(text).split(/\s+/).filter(Boolean), face, size, inner);
+    const rows = wrap(encode(text, face).split(/\s+/).filter(Boolean), face, size, inner);
     const height = rows.length * (size + 3) + 10;
     ensure(height + 6);
     page.drawRectangle({
@@ -261,7 +287,7 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
   for (const group of view.materials) {
     draw(group.heading, 11, bold, ink, 2);
     group.items.forEach((item, index) => {
-      draw(`- ${item}`, 11, font, ink, 1);
+      draw(`• ${item}`, 11, font, ink, 1);
       for (const note of group.notes[index] ?? []) noteBox(note);
     });
   }
@@ -276,10 +302,10 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
     for (const footnote of view.footnotes) draw(footnote, 9, italic, grey, 1);
   }
   section('5. Observations');
-  if (view.deviationSummary.length) {
-    draw('Protocol deviations', 11, bold, ink, 2);
-    for (const item of view.deviationSummary) draw(item, 11, font);
-  }
+  draw('Protocol deviations', 11, bold, ink, 2);
+  for (const item of view.deviationSummary) draw(item, 11, font);
+  if (view.deviationSummary.length === 0) draw('None.', 11, font);
+  draw('General observations', 11, bold, ink, 2);
   for (const text of view.observations) draw(text, 11, font);
   section('6. Results');
   for (const text of view.results) draw(text, 11, font);
@@ -307,7 +333,8 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
       row.forEach((cell, cellIndex) => {
         const width = widths[cellIndex] ?? widths[widths.length - 1];
         page.drawRectangle({ x, y: y - 4, width, height, borderWidth: 0.4, borderColor: line });
-        page.drawText(toPdfSafeText(cell).slice(0, 42), { x: x + 3, y: y, size: 8, font: row === rows[0] ? bold : font, color: ink });
+        const face = row === rows[0] ? bold : font;
+        page.drawText(encode(cell, face), { x: x + 3, y: y, size: 8, font: face, color: ink });
         x += width;
       });
       y -= height;
@@ -317,43 +344,90 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
 
   function stamp(item: PDFPage, index: number, count: number) {
     const top = pageHeight - margin;
-    item.drawRectangle({
-      x: margin,
-      y: top - headerHeight,
-      width: contentWidth(),
-      height: headerHeight,
-      borderWidth: 0.8,
-      borderColor: ink,
-    });
-    const rows: Array<[string, string]> = [
-      ['Notebook / Entry ID', view.entryId],
-      ['Project', view.project || ''],
-      ['Experiment title', view.title],
-      ['Date', view.date],
-      ['Author', view.author],
-      ['Protocol reference', view.protocolReference],
-      ['Page', `Page ${index + 1} of ${count}`],
-    ];
-    let rowY = top - 16;
-    for (const row of rows) {
-      item.drawText(row[0], { x: margin + 8, y: rowY, size: 9, font: bold, color: ink });
-      const valueLines = wrap(toPdfSafeText(row[1] || ' ').split(/\s+/).filter(Boolean), font, 9, 300).slice(0, 2);
-      valueLines.forEach((value, lineIndex) => {
-        item.drawText(value, { x: margin + 150, y: rowY - lineIndex * 11, size: 9, font, color: ink });
+    if (index === 0) {
+      item.drawRectangle({
+        x: margin,
+        y: top - page1Header,
+        width: contentWidth(),
+        height: page1Header,
+        borderWidth: 0.8,
+        borderColor: ink,
       });
-      rowY -= valueLines.length > 1 ? 28 : 18;
+      let rowY = top - 14;
+      for (const row of headerRows) {
+        const label = row[0];
+        const value = label === 'Page' ? `Page ${index + 1} of ${count}` : row[1];
+        item.drawText(label, { x: margin + 8, y: rowY, size: 9, font: bold, color: ink });
+        const valueLines = wrap(encode(value || ' ', font).split(/\s+/).filter(Boolean), font, 9, contentWidth() - 168);
+        valueLines.forEach((lineText, lineIndex) => {
+          item.drawText(lineText, { x: margin + 156, y: rowY - lineIndex * 12, size: 9, font, color: ink });
+        });
+        rowY -= Math.max(valueLines.length, 1) * 12 + 2;
+      }
+    } else {
+      const running = `${view.entryId}  ·  ${view.title}  ·  Page ${index + 1} of ${count}`;
+      item.drawText(encode(running, font), { x: margin, y: top - 12, size: 9, font, color: ink });
+      item.drawLine({
+        start: { x: margin, y: top - 18 },
+        end: { x: pageWidth - margin, y: top - 18 },
+        thickness: 0.4,
+        color: line,
+      });
     }
     const footer = `${view.entryId}    ${index + 1}    Recorded in Voice-App`;
     item.drawText(footer, { x: margin, y: 28, size: 8, font, color: grey });
   }
 }
 
+const regularFontUrl = new URL('./fonts/LiberationSerif-Regular.ttf', import.meta.url);
+const boldFontUrl = new URL('./fonts/LiberationSerif-Bold.ttf', import.meta.url);
+const italicFontUrl = new URL('./fonts/LiberationSerif-Italic.ttf', import.meta.url);
+
+async function loadFont(url: URL): Promise<Uint8Array> {
+  if (url.protocol === 'file:') {
+    const fs = await import('node:fs/promises');
+    return new Uint8Array(await fs.readFile(url));
+  }
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Could not load the notebook font (${response.status}).`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+function glyphsFor(face: { glyphForCodePoint: (code: number) => { id: number } }, text: string): string {
+  let out = '';
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code === 9 || code === 10 || code === 13) continue;
+    if (face.glyphForCodePoint(code).id === 0) out += toPdfSafeText(char);
+    else out += char;
+  }
+  return out;
+}
+
 function texts(blocks: ElnBlock[], section: ElnBlock['section']): string[] {
-  return blocks.filter((block) => block.section === section).map((block) => block.text);
+  return blocks.filter((block) => block.section === section).map((block) => capitalizeFirstLetter(block.text));
 }
 
 function summaryLine(item: ElnDeviation): string {
   return item.stepNumber ? `Step ${item.stepNumber}: ${item.text}` : `Unassigned: ${item.text}`;
+}
+
+function orderedDeviations(items: ElnDeviation[]): ElnDeviation[] {
+  return [...items].sort((a, b) => compareStep(a.stepNumber, b.stepNumber));
+}
+
+function compareStep(a: string | null, b: string | null): number {
+  if (a === b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  const left = a.split('.').map(Number);
+  const right = b.split('.').map(Number);
+  const length = Math.max(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    const diff = (left[index] ?? 0) - (right[index] ?? 0);
+    if (diff) return diff;
+  }
+  return 0;
 }
 
 function paragraphs(lines: string[]): string[] {

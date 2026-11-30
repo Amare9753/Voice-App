@@ -1,6 +1,7 @@
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { renderElnEntryMarkdown, renderElnEntryPdf } from '../export/elnEntry';
+import JSZip from 'jszip';
+import { renderElnEntryDocx, renderElnEntryMarkdown, renderElnEntryPdf } from '../export/elnEntry';
 import { routeElnTranscript } from './eln';
 import { applyTranscript } from './interpret';
 import { PCR_PROTOCOL_REFERENCE, PCR_TEMPLATE_TEXT, parseTemplateDocument, templateSteps } from './pcrTemplate';
@@ -164,8 +165,19 @@ describe('ELN keyword routing and deviations', () => {
     const markdown = renderElnEntryMarkdown(record);
     expect(markdown).toContain('ELN-2026-0001');
     expect(markdown).toContain('ASM PCR Protocol (Erica Suchman, 2011/2016), American Society for Microbiology');
+    expect(markdown).toContain('Amplify the GAPDH fragment from HeLa cDNA.');
+    expect(markdown).toContain('A faint smear in lane 3.');
     expect(markdown).toContain('Deviation from step 4: it was not placed on ice.');
-    expect(markdown).toContain('Deviation from step 2: the tubes were 1 mL tubes.');
+    expect(markdown).toContain('Deviation (step 2): the tubes were 1 mL tubes.');
+    expect(markdown.indexOf('Step 2:')).toBeLessThan(markdown.indexOf('Step 4:'));
+    expect(markdown).toContain('General observations');
+    expect(markdown).toContain('0.1–1 µg');
+    expect(markdown).toContain('10×');
+    expect(markdown).toContain('→');
+    expect(markdown).toContain('92–98 °C');
+    expect(markdown).toContain('30 s – 1 min');
+    expect(markdown).toContain('—');
+    expect(markdown).toContain('• Template DNA');
     expect(markdown).toContain('Place on ice.');
     expect(markdown).toContain('Annealing');
     expect(markdown).toContain('Protocol deviations');
@@ -173,46 +185,106 @@ describe('ELN keyword routing and deviations', () => {
     expect(markdown).toContain('Recorded in Voice-App');
     expect(markdown).not.toContain('Source utterance');
     expect(markdown).not.toContain('2026-11-30T');
-    const pdf = pdfPlainText(await renderElnEntryPdf(record));
+    const docx = await (await JSZip.loadAsync(await renderElnEntryDocx(record))).file('word/document.xml')?.async('string');
+    expect(docx).toContain('0.1–1 µg');
+    expect(docx).toContain('10×');
+    expect(docx).toContain('→');
+    expect(docx).toContain('92–98 °C');
+    expect(docx).toContain('30 s – 1 min');
+    expect(docx).toContain('—');
+    expect(docx).toContain('• Template DNA');
+    expect(docx).toContain('Deviation (step 2):');
+    expect(docx).toContain('General observations');
+    expect(docx).toContain('Amplify the GAPDH');
+
+    const pdf = await pdfText(await renderElnEntryPdf(record));
     expect(pdf).toContain('ELN-2026-0001');
     expect(pdf).toContain('Deviation from step 4: it was not placed on ice.');
+    expect(pdf).toContain('Deviation (step 2): the tubes were 1 mL tubes.');
     expect(pdf).toContain('Page 1 of');
     expect(pdf).toContain('Recorded in Voice-App');
     expect(pdf).toContain('Annealing');
+    expect(pdf).toContain('General observations');
+    expect(pdf).toContain('0.1–1 µg');
+    expect(pdf).toContain('10×');
+    expect(pdf).toContain('→');
+    expect(pdf).toContain('92–98 °C');
+    expect(pdf).toContain('30 s – 1 min');
+    expect(pdf).toContain('—');
+    expect(pdf).toContain('•');
     expect(pdf).not.toContain('2026-11-30T');
     expect(pdf).not.toContain('Source utterance');
+    expect(pdf).not.toContain('->');
   });
 });
 
-function pdfPlainText(bytes: Uint8Array): string {
+async function pdfText(bytes: Uint8Array): Promise<string> {
   const buf = Buffer.from(bytes);
-  const parts: string[] = [];
+  const streams = inflateStreams(buf);
+  const maps = streams.filter((stream) => stream.includes('beginbfchar')).map(parseBfchar);
+  const pages = streams.filter((stream) => stream.includes('Tj')).map((stream) => decodeShows(stream, maps));
+  return pages.join('\n');
+}
+
+function inflateStreams(buf: Buffer): string[] {
+  const streams: string[] = [];
   let cursor = 0;
   while (cursor < buf.length) {
     const start = buf.indexOf('stream', cursor);
     if (start < 0) break;
     let dataStart = start + 'stream'.length;
-    if (buf[dataStart] === 0x0d && buf[dataStart + 1] === 0x0a) dataStart += 2;
-    else if (buf[dataStart] === 0x0a || buf[dataStart] === 0x0d) dataStart += 1;
+    if (buf[dataStart] === 0x0d) dataStart += 1;
+    if (buf[dataStart] === 0x0a) dataStart += 1;
     const end = buf.indexOf('endstream', dataStart);
     if (end < 0) break;
     let dataEnd = end;
     if (buf[dataEnd - 1] === 0x0a) dataEnd -= 1;
     if (buf[dataEnd - 1] === 0x0d) dataEnd -= 1;
+    let data: Buffer = buf.subarray(dataStart, dataEnd);
     try {
-      parts.push(inflateSync(buf.subarray(dataStart, dataEnd)).toString('latin1'));
+      data = Buffer.from(inflateSync(data));
     } catch {
-      parts.push(buf.subarray(dataStart, dataEnd).toString('latin1'));
+      // already plain
     }
+    streams.push(data.toString('latin1'));
     cursor = end + 'endstream'.length;
   }
-    return parts.join('\n').replace(/<([0-9A-Fa-f\s]+)>/g, (token, hex: string) => {
-      const digits = hex.replace(/\s+/g, '');
-      if (digits.length < 2 || digits.length % 2 !== 0) return token;
-      let decoded = '';
-      for (let index = 0; index < digits.length; index += 2) {
-        decoded += String.fromCharCode(Number.parseInt(digits.slice(index, index + 2), 16));
-      }
-      return decoded;
-    });
+  return streams;
+}
+
+function parseBfchar(stream: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const match of stream.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
+    map.set(match[1].toUpperCase().padStart(4, '0'), decodeUtf16(match[2]));
   }
+  return map;
+}
+
+function decodeShows(stream: string, maps: Array<Map<string, string>>): string {
+  return [...stream.matchAll(/<([0-9A-Fa-f]+)>/g)].map((match) => {
+    let best = '';
+    let bestScore = -1;
+    for (const map of maps) {
+      let out = '';
+      const hex = match[1];
+      for (let index = 0; index < hex.length; index += 4) {
+        out += map.get(hex.slice(index, index + 4).toUpperCase().padStart(4, '0')) ?? '';
+      }
+      const score = (out.match(/[A-Za-z0-9µ×–—•°→]/g) ?? []).length;
+      if (score > bestScore) {
+        best = out;
+        bestScore = score;
+      }
+    }
+    return best;
+  }).join(' ');
+}
+
+function decodeUtf16(hex: string): string {
+  const padded = hex.length % 4 === 0 ? hex : hex.padStart(4, '0');
+  let out = '';
+  for (let index = 0; index < padded.length; index += 4) {
+    out += String.fromCodePoint(Number.parseInt(padded.slice(index, index + 4), 16));
+  }
+  return out;
+}
