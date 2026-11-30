@@ -1,20 +1,21 @@
 import { audioIdFromUri, photoIdFromUri, type NotebookDb } from '@core/storage/idb';
 import type { SessionRecord } from '@core/domain/types';
-import { buildExportZip, exportFileName, exportMimeType, fileSlug, type ExportFormat } from '@core/export/bundle';
-import { renderDocx } from '@core/export/docx';
-import { renderElnJson } from '@core/export/eln';
-import { renderMarkdown } from '@core/export/markdown';
-import { renderPdf } from '@core/export/pdf';
+import { buildExportZip, exportFileName, exportMimeType, fileSlug, type ExportDocument, type ExportFormat } from '@core/export/bundle';
+import { renderAuditDocx, renderDocx, renderProtocolDocx } from '@core/export/docx';
+import { renderAuditJson, renderElnJson, renderProtocolJson } from '@core/export/eln';
+import { renderAuditMarkdown, renderMarkdown, renderProtocolMarkdown } from '@core/export/markdown';
+import { renderAuditPdf, renderPdf, renderProtocolPdf } from '@core/export/pdf';
 
 export async function shareSession(
   db: NotebookDb,
   record: SessionRecord,
   format: ExportFormat,
+  document: ExportDocument,
   includeAudio: boolean,
 ): Promise<void> {
-  const bytes = await renderFormat(record, format, includeAudio);
-  const filename = exportFileName(record.title, format);
-  if (!includeAudio) {
+  const bytes = await renderFormat(record, format, document, includeAudio);
+  const filename = exportFileName(record.title, format, document);
+  if (document !== 'audit' || !includeAudio) {
     await shareOrDownload(filename, bytes, exportMimeType(format));
     return;
   }
@@ -38,8 +39,20 @@ export async function shareSession(
   await shareOrDownload(`${fileSlug(record.title)}-with-audio.zip`, zip, 'application/zip');
 }
 
-async function renderFormat(record: SessionRecord, format: ExportFormat, includeAudio: boolean): Promise<Uint8Array> {
+async function renderFormat(record: SessionRecord, format: ExportFormat, document: ExportDocument, includeAudio: boolean): Promise<Uint8Array> {
   const options = { includeAudio };
+  if (document === 'audit') {
+    if (format === 'pdf') return renderAuditPdf(record, options);
+    if (format === 'docx') return renderAuditDocx(record, options);
+    const text = format === 'markdown' ? renderAuditMarkdown(record, options) : renderAuditJson(record, options);
+    return new TextEncoder().encode(text);
+  }
+  if (document === 'protocol') {
+    if (format === 'pdf') return renderProtocolPdf(record);
+    if (format === 'docx') return renderProtocolDocx(record);
+    const text = format === 'markdown' ? renderProtocolMarkdown(record) : renderProtocolJson(record);
+    return new TextEncoder().encode(text);
+  }
   if (format === 'pdf') return renderPdf(record, options);
   if (format === 'docx') return renderDocx(record, options);
   const text = format === 'markdown' ? renderMarkdown(record, options) : renderElnJson(record, options);

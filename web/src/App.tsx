@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Capture } from './pages/Capture';
 import { Home } from './pages/Home';
 import { ModelPage } from './pages/Model';
+import { ProtocolEditor, Protocols } from './pages/Protocols';
 import { Review } from './pages/Review';
 import { VocabularyPage } from './pages/Vocabulary';
 import { NotebookProvider } from './notebook';
@@ -20,6 +21,8 @@ export function App() {
   if (route.name === 'review') page = <Review id={route.id} />;
   if (route.name === 'vocabulary') page = <VocabularyPage />;
   if (route.name === 'model') page = <ModelPage />;
+  if (route.name === 'protocols') page = <Protocols sessionId={route.sessionId} />;
+  if (route.name === 'protocol') page = <ProtocolEditor id={route.id} sessionId={route.sessionId} />;
 
   return (
     <NotebookProvider>

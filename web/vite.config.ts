@@ -32,7 +32,7 @@ export default defineConfig(({ command }) => {
           // The asyncify WASM is a bundler fallback. Runtime uses the smaller single-thread build in /ort.
           globIgnores: ['**/*asyncify*.wasm'],
           maximumFileSizeToCacheInBytes: 16 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm,mjs,gz,webmanifest}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm,mjs,gz,webmanifest,bcmap,pfb,ttf}'],
         },
       }),
     ],

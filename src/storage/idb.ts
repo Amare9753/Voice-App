@@ -1,7 +1,7 @@
-import type { SessionRecord, SessionSummary, VocabularyEntry } from '../domain/types';
+import type { Protocol, SessionRecord, SessionSummary, VocabularyEntry } from '../domain/types';
 
 const DB_NAME = 'core-capture';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export type BlobKind = 'audio' | 'photo';
 
@@ -10,6 +10,7 @@ interface NotebookStores {
   vocabulary: VocabularyEntry[];
   settings: string;
   blobs: Uint8Array;
+  protocols: Protocol;
 }
 
 export class NotebookDb {
@@ -27,6 +28,7 @@ export class NotebookDb {
         if (!db.objectStoreNames.contains('vocabulary')) db.createObjectStore('vocabulary');
         if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings');
         if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs');
+        if (!db.objectStoreNames.contains('protocols')) db.createObjectStore('protocols', { keyPath: 'id' });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -48,7 +50,13 @@ export class NotebookDb {
   }
 
   async getSession(id: string): Promise<SessionRecord | null> {
-    return (await this.get<SessionRecord>('sessions', id)) ?? null;
+    const record = await this.get<SessionRecord>('sessions', id);
+    if (!record) return null;
+    return {
+      ...record,
+      protocol: record.protocol ?? null,
+      modifications: record.modifications ?? [],
+    };
   }
 
   async saveSession(record: SessionRecord): Promise<void> {
@@ -84,6 +92,27 @@ export class NotebookDb {
     const existing = await this.listVocabulary();
     if (existing.length > 0) return;
     await this.saveVocabulary(entries);
+  }
+
+  async listProtocols(): Promise<Protocol[]> {
+    const protocols = await this.getAll<Protocol>('protocols');
+    return protocols.map(normalizeProtocol).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+  }
+
+  async getProtocol(id: string): Promise<Protocol | null> {
+    const protocol = await this.get<Protocol>('protocols', id);
+    return protocol ? normalizeProtocol(protocol) : null;
+  }
+
+  async saveProtocol(protocol: Protocol): Promise<void> {
+    const tx = this.db().transaction('protocols', 'readwrite');
+    await finish(tx, () => {
+      tx.objectStore('protocols').put(protocol);
+    });
+  }
+
+  async deleteProtocol(id: string): Promise<void> {
+    await this.delete('protocols', id);
   }
 
   async getSetting(key: string): Promise<string | null> {
@@ -145,6 +174,10 @@ export class NotebookDb {
     if (!this.database) throw new Error('The notebook database is not open.');
     return this.database;
   }
+}
+
+function normalizeProtocol(protocol: Protocol): Protocol {
+  return { ...protocol, numbering: protocol.numbering ?? 'detected' };
 }
 
 export function blobKey(kind: BlobKind, id: string): string {

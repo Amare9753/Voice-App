@@ -2,11 +2,14 @@ import { useEffect, useState } from 'react';
 import { decodeWav } from '@core/domain/wav';
 import { createId } from '@core/domain/ids';
 import { buildAsrPrompt } from '@core/domain/vocabulary';
+import { auditLines, protocolLines } from '@core/export/documents';
 import {
   acceptNormalization,
+  assignModification,
   confirmSection,
   decideOcrSuggestion,
   deleteUtterance,
+  editModification,
   editPhotoCaption,
   editUtteranceText,
   moveUtterance,
@@ -20,11 +23,12 @@ import {
 import { SECTIONS, SECTION_LABELS, isLowConfidence, type SectionId, type SessionRecord, type Utterance } from '@core/domain/types';
 import { sectionColors } from '@core/ui/theme';
 import { transcribeClip } from '@core/services/capture/transcribeClip';
-import type { ExportFormat } from '@core/export/bundle';
+import type { ExportDocument, ExportFormat } from '@core/export/bundle';
 import { audioIdFromUri, photoIdFromUri } from '@core/storage/idb';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
 import { shareSession } from '../share';
+import { DocumentView } from './DocumentView';
 import { transcribeSamples } from '../speech/whisperWeb';
 
 export function Review({ id }: { id: string }) {
@@ -117,11 +121,11 @@ export function Review({ id }: { id: string }) {
     }
   }
 
-  async function exportAs(format: ExportFormat) {
+  async function exportAs(format: ExportFormat, document: ExportDocument) {
     if (!record) return;
     setBusy(true);
     try {
-      await shareSession(db, record, format, includeAudio);
+      await shareSession(db, record, format, document, includeAudio);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Export failed.');
     } finally {
@@ -144,16 +148,17 @@ export function Review({ id }: { id: string }) {
       {message ? <p className="banner warn">{message}</p> : null}
       {record.status === 'signed' ? (
         <>
-          <p className="banner info">Signed by {record.signedBy} at {record.signedAt}</p>
+          <p className="banner info">Signed by {record.signedBy}</p>
+          <ExportButtons label="Record" busy={busy} onExport={(format) => void exportAs(format, 'record')} />
+          <h2>Audit</h2>
           <label className="switch">Include raw audio<input type="checkbox" checked={includeAudio} onChange={(event) => setIncludeAudio(event.target.checked)} /></label>
-          <div className="row">
-            <button type="button" disabled={busy} onClick={() => void exportAs('pdf')}>PDF</button>
-            <button type="button" disabled={busy} onClick={() => void exportAs('markdown')}>Markdown</button>
-          </div>
-          <div className="row">
-            <button type="button" disabled={busy} onClick={() => void exportAs('docx')}>DOCX</button>
-            <button type="button" disabled={busy} onClick={() => void exportAs('json')}>ELN JSON</button>
-          </div>
+          <ExportButtons label="Audit" busy={busy} onExport={(format) => void exportAs(format, 'audit')} />
+          {record.protocol ? (
+            <>
+              <h2>Protocol</h2>
+              <ExportButtons label="Protocol" busy={busy} onExport={(format) => void exportAs(format, 'protocol')} />
+            </>
+          ) : null}
           <button type="button" className="danger" onClick={() => void commit(reopenSession(record, new Date().toISOString()))}>Reopen draft</button>
         </>
       ) : (
@@ -168,6 +173,43 @@ export function Review({ id }: { id: string }) {
           <button type="button" disabled={!agreed || !name.trim()} onClick={() => void sign()}>Sign record</button>
         </>
       )}
+
+      {record.protocol ? (
+        <>
+          <h2>Step modifications</h2>
+          <div id="modification-review" className="stack">
+            {record.modifications.some((item) => item.status === 'unmatched') ? (
+              <p className="banner warn">Some dictated text is not attached to a step. Assign it, or it stays out of the protocol document and remains in the audit.</p>
+            ) : null}
+            {record.modifications.length === 0 ? <p className="banner info">No step modifications yet. Dictate a step number while recording.</p> : null}
+            {record.modifications.map((item) => (
+              <article key={item.id} className={item.status === 'unmatched' ? 'card low' : 'card'}>
+                <p className="meta">{item.status === 'unmatched' ? 'Unmatched' : item.status === 'reassigned' ? `Reassigned to step ${item.stepNumber}` : `Step ${item.stepNumber}`}</p>
+                <p>Heard: {item.rawText}</p>
+                <label className="field">
+                  <span>Step</span>
+                  <select
+                    value={item.stepNumber ?? ''}
+                    disabled={record.status === 'signed'}
+                    onChange={(event) => void commit(assignModification(record, item.id, event.target.value || null, new Date().toISOString()))}
+                  >
+                    <option value="">Unmatched</option>
+                    {record.protocol?.steps.map((step) => <option key={step.id} value={step.number}>{step.number}</option>)}
+                  </select>
+                </label>
+                <textarea
+                  disabled={record.status === 'signed'}
+                  value={item.text}
+                  onChange={(event) => setRecord({ ...record, modifications: record.modifications.map((entry) => entry.id === item.id ? { ...entry, text: event.target.value } : entry) })}
+                  onBlur={(event) => {
+                    if (record.status === 'draft') void commit(editModification(record, item.id, event.target.value, new Date().toISOString()));
+                  }}
+                />
+              </article>
+            ))}
+          </div>
+        </>
+      ) : null}
 
       <h2>Transcript</h2>
       {record.utterances.length === 0 ? <p className="banner info">No utterances yet.</p> : null}
@@ -225,10 +267,38 @@ export function Review({ id }: { id: string }) {
         <PhotoCard key={photo.id} record={record} photoId={photo.id} onCommit={commit} setRecord={setRecord} />
       ))}
 
+      {record.status === 'signed' && record.protocol ? (
+        <>
+          <h2>Protocol document</h2>
+          <DocumentView id="protocol-document" lines={protocolLines(record)} />
+        </>
+      ) : null}
+      {record.status === 'signed' ? (
+        <>
+          <h2>Audit document</h2>
+          <DocumentView id="audit-document" lines={auditLines(record, { includeAudio })} />
+        </>
+      ) : null}
+
       <h2>Timers and commands</h2>
       {record.timers.map((timer) => <p key={timer.id} className="card">{timer.label} · {timer.status} · {timer.source} · {timer.startedAt}</p>)}
       {record.commands.map((command) => <p key={command.id} className="meta">{command.occurredAt} {command.kind}: {command.rawText}</p>)}
     </main>
+  );
+}
+
+function ExportButtons({ label, busy, onExport }: { label: string; busy: boolean; onExport: (format: ExportFormat) => void }) {
+  return (
+    <>
+      <div className="row">
+        <button type="button" disabled={busy} onClick={() => onExport('pdf')}>{label} PDF</button>
+        <button type="button" disabled={busy} onClick={() => onExport('markdown')}>{label} Markdown</button>
+      </div>
+      <div className="row">
+        <button type="button" disabled={busy} onClick={() => onExport('docx')}>{label} DOCX</button>
+        <button type="button" disabled={busy} onClick={() => onExport('json')}>{label} JSON</button>
+      </div>
+    </>
   );
 }
 

@@ -1,22 +1,28 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import type { SessionRecord } from '../../domain/types';
-import { buildExportZip, exportFileName, exportMimeType, fileSlug, type ExportFormat } from '../../export/bundle';
-import { renderDocx } from '../../export/docx';
-import { renderElnJson } from '../../export/eln';
-import { renderMarkdown } from '../../export/markdown';
-import { renderPdf } from '../../export/pdf';
+import { buildExportZip, exportFileName, exportMimeType, fileSlug, type ExportDocument, type ExportFormat } from '../../export/bundle';
+import { renderAuditDocx, renderDocx, renderProtocolDocx } from '../../export/docx';
+import { renderAuditJson, renderElnJson, renderProtocolJson } from '../../export/eln';
+import { renderAuditMarkdown, renderMarkdown, renderProtocolMarkdown } from '../../export/markdown';
+import { renderAuditPdf, renderPdf, renderProtocolPdf } from '../../export/pdf';
 
-export async function shareSession(record: SessionRecord, format: ExportFormat, includeAudio: boolean): Promise<void> {
-  const data = await renderFormat(record, format, includeAudio);
+export async function shareSession(
+  record: SessionRecord,
+  format: ExportFormat,
+  includeAudio: boolean,
+  document: ExportDocument = 'record',
+): Promise<void> {
+  const data = await renderFormat(record, format, document, includeAudio);
   const directory = new Directory(Paths.cache, 'exports');
   if (!directory.exists) directory.create();
-  if (!includeAudio) {
-    await writeAndShare(directory, exportFileName(record.title, format), data, exportMimeType(format));
+  const filename = exportFileName(record.title, format, document);
+  if (document !== 'audit' || !includeAudio) {
+    await writeAndShare(directory, filename, data, exportMimeType(format));
     return;
   }
   const files: { name: string; data: Uint8Array | string }[] = [
-    { name: exportFileName(record.title, format), data },
+    { name: filename, data },
   ];
   for (const utterance of record.utterances) {
     if (!utterance.audioUri) continue;
@@ -34,8 +40,25 @@ export async function shareSession(record: SessionRecord, format: ExportFormat, 
   await writeAndShare(directory, `${fileSlug(record.title)}-with-audio.zip`, zip, 'application/zip');
 }
 
-async function renderFormat(record: SessionRecord, format: ExportFormat, includeAudio: boolean): Promise<Uint8Array> {
+async function renderFormat(
+  record: SessionRecord,
+  format: ExportFormat,
+  document: ExportDocument,
+  includeAudio: boolean,
+): Promise<Uint8Array> {
   const options = { includeAudio };
+  if (document === 'audit') {
+    if (format === 'pdf') return renderAuditPdf(record, options);
+    if (format === 'docx') return renderAuditDocx(record, options);
+    const text = format === 'markdown' ? renderAuditMarkdown(record, options) : renderAuditJson(record, options);
+    return new TextEncoder().encode(text);
+  }
+  if (document === 'protocol') {
+    if (format === 'pdf') return renderProtocolPdf(record);
+    if (format === 'docx') return renderProtocolDocx(record);
+    const text = format === 'markdown' ? renderProtocolMarkdown(record) : renderProtocolJson(record);
+    return new TextEncoder().encode(text);
+  }
   if (format === 'pdf') return renderPdf(record, options);
   if (format === 'docx') return renderDocx(record, options);
   const text = format === 'markdown' ? renderMarkdown(record, options) : renderElnJson(record, options);

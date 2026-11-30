@@ -30,6 +30,7 @@ export function Home() {
       </header>
       <p className="lead">Dictate a bench note. You stay the author: suggestions wait until you accept them, and every line keeps its source utterance.</p>
       <button type="button" onClick={() => void start()}>New capture</button>
+      <button type="button" className="ghost" onClick={() => go({ name: 'protocols', sessionId: null })}>Protocols</button>
       <div className="row">
         <button type="button" className="ghost" onClick={() => go({ name: 'vocabulary' })}>Vocabulary</button>
         <button type="button" className="ghost" onClick={() => go({ name: 'model' })}>Speech model</button>
@@ -42,7 +43,7 @@ export function Home() {
           <span className="meta">{session.status === 'signed' ? 'Signed' : 'Draft'} · {session.utteranceCount} notes</span>
         </button>
       ))}
-      <p className="version">0.2.0 · stays on this phone</p>
+      <p className="version">0.3.0 · stays on this phone</p>
     </main>
   );
 }

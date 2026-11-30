@@ -131,11 +131,57 @@ export interface Session {
   recordingMode: RecordingMode;
 }
 
+export interface ProtocolStep {
+  id: string;
+  number: string;
+  text: string;
+  order: number;
+  sourceNumber: string;
+  sourceText: string;
+}
+
+export interface Protocol {
+  id: string;
+  title: string;
+  fileName: string;
+  createdAt: string;
+  updatedAt: string;
+  textSource: 'pdf-text' | 'ocr';
+  numbering: 'detected' | 'inferred';
+  intro: string;
+  steps: ProtocolStep[];
+}
+
+export interface ProtocolSnapshot {
+  protocolId: string;
+  title: string;
+  fileName: string;
+  intro: string;
+  steps: ProtocolStep[];
+}
+
+export type ModificationStatus = 'matched' | 'unmatched' | 'reassigned';
+
+export interface StepModification {
+  id: string;
+  utteranceId: string;
+  stepNumber: string | null;
+  parsedStepNumber: string | null;
+  text: string;
+  sourceText: string;
+  rawText: string;
+  startedAt: string;
+  endedAt: string;
+  status: ModificationStatus;
+}
+
 export interface SessionRecord extends Session {
   utterances: Utterance[];
   photos: Photo[];
   timers: TimerEvent[];
   commands: CommandLog[];
+  protocol: ProtocolSnapshot | null;
+  modifications: StepModification[];
 }
 
 export interface SessionSummary {

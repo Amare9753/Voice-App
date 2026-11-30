@@ -294,6 +294,17 @@ export function Capture({ id }: { id: string }) {
         <button type="button" className="ghost" onClick={() => go({ name: 'home' })}>Sessions</button>
         <button type="button" onClick={() => go({ name: 'review', id: record.id })}>Review</button>
       </div>
+      {record.protocol ? (
+        <article className="card">
+          <p className="kicker">Protocol</p>
+          <strong>{record.protocol.title}</strong>
+          <ol className="steps">
+            {record.protocol.steps.map((step) => <li key={step.id}><b>{step.number}</b> {step.text}</li>)}
+          </ol>
+        </article>
+      ) : (
+        <button type="button" className="ghost" disabled={signed} onClick={() => go({ name: 'protocols', sessionId: record.id })}>Use a protocol</button>
+      )}
       <input type="text" value={record.title} disabled={signed} onChange={(event) => remember({ ...record, title: event.target.value })} onBlur={(event) => {
         const current = recordRef.current;
         if (!current || current.status === 'signed') return;
