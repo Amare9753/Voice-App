@@ -1,6 +1,7 @@
 import { env, pipeline } from '@huggingface/transformers';
 import { assertUserInitiatedNetwork } from '@core/domain/networkPolicy';
 import { mapTimestampedChunks, type SpeechResult } from '@core/services/speech/mapResult';
+import { whisperModelAccess } from '@core/services/speech/whisperAccess';
 import { whisperGenerationOptions } from '@core/services/speech/whisperOptions';
 
 export const WHISPER_MODEL = 'Xenova/whisper-tiny.en';
@@ -17,8 +18,10 @@ type Asr = ((audio: Float32Array, options?: Record<string, unknown>) => Promise<
 let transcriber: Promise<Asr> | null = null;
 
 export function configureWhisperRuntime(): void {
-  env.allowLocalModels = false;
-  env.useBrowserCache = true;
+  const access = whisperModelAccess();
+  env.allowLocalModels = access.allowLocalModels;
+  env.allowRemoteModels = access.allowRemoteModels;
+  env.useBrowserCache = access.useBrowserCache;
   env.useWasmCache = true;
   const onnx = env.backends.onnx as { wasm?: { numThreads?: number; wasmPaths?: unknown } };
   if (!onnx.wasm) return;
@@ -36,7 +39,6 @@ export async function downloadWhisperModel(
 ): Promise<void> {
   assertUserInitiatedNetwork('download-speech-model', userInitiated);
   configureWhisperRuntime();
-  env.allowRemoteModels = true;
   onProgress?.('Downloading the English tiny model into this browser.');
   transcriber = pipeline('automatic-speech-recognition', WHISPER_MODEL, {
     dtype: 'q8',
@@ -54,12 +56,10 @@ export async function downloadWhisperModel(
 
 export async function transcribeSamples(samples: Float32Array, prompt: string): Promise<SpeechResult> {
   configureWhisperRuntime();
-  env.allowRemoteModels = false;
   if (!transcriber) {
     transcriber = pipeline('automatic-speech-recognition', WHISPER_MODEL, {
       dtype: 'q8',
       device: 'wasm',
-      local_files_only: true,
     }) as Promise<Asr>;
   }
   const asr = await transcriber;

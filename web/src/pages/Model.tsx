@@ -38,7 +38,7 @@ export function ModelPage() {
       </header>
       <p className={`banner ${ready ? 'info' : 'warn'}`}>{ready ? 'Tiny English model is marked ready in this browser.' : 'No model downloaded yet.'}</p>
       <p>{message}</p>
-      <p>Model: {WHISPER_MODEL}, quantized (q8), run with WebAssembly in one thread so iPhone Safari does not need special headers. The ONNX runtime is part of this app. Only the model weights come from Hugging Face, and only after this tap.</p>
+      <p>Model: {WHISPER_MODEL}, quantized (q8), run with WebAssembly in one thread so iPhone Safari does not need special headers. The ONNX runtime is part of this app. This tap stores the weights from Hugging Face in this browser. Later transcription uses that cache, including after an app update.</p>
       <button type="button" disabled={busy} onClick={() => void download()}>{busy ? 'Downloading…' : 'Download tiny English model'}</button>
       <button type="button" className="danger" disabled={!ready || busy} onClick={() => {
         void db.setSetting('whisperReady', '0').then(() => {
