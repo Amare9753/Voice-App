@@ -1,9 +1,18 @@
-import { deviationLabel } from '@core/domain/eln';
-import { assignElnDeviation, editElnBlock, editElnDeviation, updateElnHeader } from '@core/domain/session';
-import type { ElnSectionId, SessionRecord } from '@core/domain/types';
+import { useState } from 'react';
+import { adjustmentLabel } from '@core/domain/eln';
+import { editElnBlock, editElnDeviation, moveElnSentence, updateElnHeader } from '@core/domain/session';
+import type { ElnBlock, ElnSectionId, ProtocolStep, SessionRecord } from '@core/domain/types';
 import type { ExportFormat } from '@core/export/bundle';
 
-const CONTENT: Array<ElnSectionId | 'unmatched'> = ['objective', 'observations', 'results', 'conclusion', 'unmatched'];
+const SECTIONS: ElnSectionId[] = ['objective', 'materials', 'procedure', 'observations', 'results', 'conclusion'];
+const LABELS: Record<ElnSectionId, string> = {
+  objective: 'Objective',
+  materials: 'Materials',
+  procedure: 'Procedure',
+  observations: 'Observations',
+  results: 'Results',
+  conclusion: 'Conclusion',
+};
 
 export function ElnPanel({
   record,
@@ -21,11 +30,21 @@ export function ElnPanel({
   onExport: (format: ExportFormat) => void;
 }) {
   const entry = record.eln;
+  const [openId, setOpenId] = useState<string | null>(null);
   if (!entry) return null;
   const unmatched = entry.blocks.filter((block) => block.section === 'unmatched').length
     + entry.deviations.filter((item) => !item.stepNumber).length;
+
+  function place(id: string, value: string) {
+    if (value.startsWith('step:')) {
+      void commit(moveElnSentence(record, id, { stepNumber: value.slice(5) || null }, new Date().toISOString()));
+      return;
+    }
+    void commit(moveElnSentence(record, id, { section: value as ElnBlock['section'] }, new Date().toISOString()));
+  }
+
   return (
-    <section id="eln-review" className="stack">
+    <section id="entry-review" className="entry">
       <h2>Notebook entry</h2>
       <label className="field"><span>Entry ID</span>
         <input type="text" disabled={signed} value={entry.entryId} onChange={(event) => setRecord({ ...record, eln: { ...entry, entryId: event.target.value } })} onBlur={() => { if (!signed) void commit(updateElnHeader(record, { entryId: entry.entryId }, new Date().toISOString())); }} />
@@ -36,33 +55,95 @@ export function ElnPanel({
       <label className="field"><span>Date</span>
         <input type="text" disabled={signed} value={entry.recordedOn} onChange={(event) => setRecord({ ...record, eln: { ...entry, recordedOn: event.target.value } })} onBlur={() => { if (!signed) void commit(updateElnHeader(record, { recordedOn: entry.recordedOn }, new Date().toISOString())); }} />
       </label>
-      <p className="meta">Protocol reference: {entry.protocolReference}</p>
-      {unmatched > 0 ? <p className="banner warn">Some dictated text is not in a section or step. Assign it below. It is kept, not dropped.</p> : null}
-      <div id="keyword-review" className="stack">
-        {entry.blocks.map((block) => (
-          <article key={block.id} className={block.section === 'unmatched' ? 'card low' : 'card'}>
-            <label className="field"><span>Section</span>
-              <select disabled={signed} value={block.section} onChange={(event) => void commit(editElnBlock(record, block.id, { section: event.target.value as ElnSectionId | 'unmatched' }, new Date().toISOString()))}>
-                {CONTENT.map((section) => <option key={section} value={section}>{section}</option>)}
-              </select>
-            </label>
-            <textarea disabled={signed} value={block.text} onChange={(event) => setRecord({ ...record, eln: { ...entry, blocks: entry.blocks.map((item) => item.id === block.id ? { ...item, text: event.target.value } : item) } })} onBlur={(event) => { if (!signed) void commit(editElnBlock(record, block.id, { text: event.target.value }, new Date().toISOString())); }} />
-          </article>
-        ))}
-        {entry.deviations.map((item) => (
-          <article key={item.id} className="deviation">
-            <p>{deviationLabel(item)}</p>
-            <label className="field"><span>Step</span>
-              <select disabled={signed} value={item.stepNumber ?? ''} onChange={(event) => void commit(assignElnDeviation(record, item.id, event.target.value || null, new Date().toISOString()))}>
-                <option value="">Unassigned</option>
-                {entry.steps.map((step) => <option key={step.id} value={step.number}>{step.number}</option>)}
-              </select>
-            </label>
-            <textarea disabled={signed} value={item.text} onChange={(event) => setRecord({ ...record, eln: { ...entry, deviations: entry.deviations.map((deviation) => deviation.id === item.id ? { ...deviation, text: event.target.value } : deviation) } })} onBlur={(event) => { if (!signed) void commit(editElnDeviation(record, item.id, event.target.value, new Date().toISOString())); }} />
-            {item.materialItem ? <p className="meta">Also noted on: {item.materialItem}</p> : null}
-          </article>
-        ))}
-      </div>
+      <p className="meta">{entry.protocolReference}</p>
+      {unmatched > 0 ? <p className="banner warn">Some dictated text is not in a section or step. Tap it to move it. It is kept, not dropped.</p> : null}
+
+      {SECTIONS.map((section) => {
+        const sentences = entry.blocks.filter((block) => block.section === section);
+        const showSteps = section === 'procedure';
+        if (!showSteps && section !== 'materials' && sentences.length === 0 && section !== 'objective') return null;
+        return (
+          <div key={section} className="entry-section">
+            <h3>{LABELS[section]}</h3>
+            {section === 'materials' ? entry.materials.map((group) => (
+              <div key={group.heading}>
+                <p className="entry-label">{group.heading}</p>
+                {group.items.map((item) => <p key={item} className="entry-line">{item}</p>)}
+              </div>
+            )) : null}
+            {showSteps ? entry.steps.map((step) => (
+              <div key={step.id}>
+                <p className="entry-line"><b>{step.number}.</b> {step.text}</p>
+                {entry.deviations.filter((item) => item.stepNumber === step.number).map((item) => (
+                  <Sentence
+                    key={item.id}
+                    text={adjustmentLabel(item)}
+                    open={openId === item.id}
+                    signed={signed}
+                    value={item.text}
+                    placeValue={item.stepNumber ? `step:${item.stepNumber}` : 'step:'}
+                    steps={entry.steps}
+                    onOpen={() => setOpenId(openId === item.id ? null : item.id)}
+                    onEdit={(text) => { if (!signed) void commit(editElnDeviation(record, item.id, text, new Date().toISOString())); }}
+                    onPlace={(value) => place(item.id, value)}
+                  />
+                ))}
+              </div>
+            )) : null}
+            {sentences.map((block) => (
+              <Sentence
+                key={block.id}
+                text={block.text}
+                open={openId === block.id}
+                signed={signed}
+                value={block.text}
+                placeValue={block.section}
+                steps={entry.steps}
+                muted={block.section === 'unmatched'}
+                onOpen={() => setOpenId(openId === block.id ? null : block.id)}
+                onEdit={(text) => { if (!signed) void commit(editElnBlock(record, block.id, { text }, new Date().toISOString())); }}
+                onPlace={(value) => place(block.id, value)}
+              />
+            ))}
+          </div>
+        );
+      })}
+      {entry.blocks.filter((block) => block.section === 'unmatched').length > 0 || entry.deviations.some((item) => !item.stepNumber) ? (
+        <div className="entry-section">
+          <h3>Unassigned</h3>
+          {entry.blocks.filter((block) => block.section === 'unmatched').map((block) => (
+            <Sentence
+              key={block.id}
+              text={block.text}
+              open={openId === block.id}
+              signed={signed}
+              value={block.text}
+              placeValue="unmatched"
+              steps={entry.steps}
+              muted
+              onOpen={() => setOpenId(openId === block.id ? null : block.id)}
+              onEdit={(text) => { if (!signed) void commit(editElnBlock(record, block.id, { text }, new Date().toISOString())); }}
+              onPlace={(value) => place(block.id, value)}
+            />
+          ))}
+          {entry.deviations.filter((item) => !item.stepNumber).map((item) => (
+            <Sentence
+              key={item.id}
+              text={adjustmentLabel(item)}
+              open={openId === item.id}
+              signed={signed}
+              value={item.text}
+              placeValue="step:"
+              steps={entry.steps}
+              muted
+              onOpen={() => setOpenId(openId === item.id ? null : item.id)}
+              onEdit={(text) => { if (!signed) void commit(editElnDeviation(record, item.id, text, new Date().toISOString())); }}
+              onPlace={(value) => place(item.id, value)}
+            />
+          ))}
+        </div>
+      ) : null}
+
       {signed ? (
         <>
           <h2>Entry export</h2>
@@ -77,5 +158,47 @@ export function ElnPanel({
         </>
       ) : null}
     </section>
+  );
+}
+
+function Sentence({
+  text,
+  open,
+  signed,
+  value,
+  placeValue,
+  steps,
+  muted,
+  onOpen,
+  onEdit,
+  onPlace,
+}: {
+  text: string;
+  open: boolean;
+  signed: boolean;
+  value: string;
+  placeValue: string;
+  steps: ProtocolStep[];
+  muted?: boolean;
+  onOpen: () => void;
+  onEdit: (text: string) => void;
+  onPlace: (value: string) => void;
+}) {
+  return (
+    <div className={muted ? 'entry-sentence low' : 'entry-sentence'}>
+      <button type="button" className="entry-line" onClick={onOpen}>{text}</button>
+      {open && !signed ? (
+        <div className="entry-edit">
+          <textarea defaultValue={value} onBlur={(event) => onEdit(event.target.value)} />
+          <label className="field"><span>Move to</span>
+            <select value={placeValue} onChange={(event) => onPlace(event.target.value)}>
+              {SECTIONS.map((section) => <option key={section} value={section}>{LABELS[section]}</option>)}
+              <option value="unmatched">Unassigned</option>
+              {steps.map((step) => <option key={step.id} value={`step:${step.number}`}>Step {step.number}</option>)}
+            </select>
+          </label>
+        </div>
+      ) : null}
+    </div>
   );
 }

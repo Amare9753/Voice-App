@@ -1,10 +1,10 @@
+import { parseNumberExpression, formatNumber, NUMBER_WORD } from './numbers';
 import { canonicalStep, findStep } from './protocol';
-import type { ElnBlock, ElnDeviation, ElnSectionId, MaterialGroup, ProtocolStep } from './types';
+import type { ElnBlock, ElnDeviation, ElnSectionId, ProtocolStep } from './types';
 
-const CONTENT_SECTIONS = new Set<ElnSectionId>(['objective', 'observations', 'results', 'conclusion']);
-
-const KEYWORD =
-  /\b(step-by-step protocol|objective|materials|procedure|observations|results|conclusion)\b\s*[:.;\-—]?\s*/gi;
+const KEYWORD = 'step-by-step protocol|objectives?|aims?|goals?|materials|protocols?|procedures?|methods?|observations?|results?|conclusions?|notes?';
+const START_KEYWORD = new RegExp(`^(?:${KEYWORD})\\b\\s*[:.]?\\s*`, 'i');
+const NUMBER_SPAN = `(?:\\b\\d+(?:\\.\\d+)?|\\b(?:${NUMBER_WORD})\\b(?:\\s+\\b(?:${NUMBER_WORD})\\b){0,6})`;
 
 const ONES: Record<string, number> = {
   zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
@@ -15,94 +15,84 @@ const TENS: Record<string, number> = {
   twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
 };
 
-const MATERIAL_NOUNS = ['tubes', 'primer', 'buffer', 'polymerase', 'dntp', 'water', 'oil', 'agarose', 'marker', 'stain'];
-
 export function routeElnTranscript(input: {
   transcript: string;
   openSection: ElnSectionId | null;
   steps: ProtocolStep[];
-  materials: MaterialGroup[];
   utteranceId: string;
   startedAt: string;
   endedAt: string;
   nextId: () => string;
 }): { blocks: ElnBlock[]; deviations: ElnDeviation[]; openSection: ElnSectionId | null } {
-  const transcript = input.transcript.replace(/\s+/g, ' ').trim();
+  const transcript = stripFillers(input.transcript).replace(/\s+/g, ' ').trim();
   const blocks: ElnBlock[] = [];
   const deviations: ElnDeviation[] = [];
   if (!transcript) return { blocks, deviations, openSection: input.openSection };
 
-  const marks = [...transcript.matchAll(KEYWORD)].map((match) => ({
-    section: sectionForKeyword(match[1] ?? ''),
-    start: match.index ?? 0,
-    end: (match.index ?? 0) + match[0].length,
-  }));
-
   let openSection = input.openSection;
-  const pieces: Array<{ section: ElnSectionId | null; text: string }> = [];
-  if (marks.length === 0) {
-    pieces.push({ section: openSection, text: transcript });
-  } else {
-    const lead = transcript.slice(0, marks[0]?.start ?? 0).trim();
-    if (lead) pieces.push({ section: openSection, text: lead });
-    marks.forEach((mark, index) => {
-      const end = marks[index + 1]?.start ?? transcript.length;
-      pieces.push({ section: mark.section, text: transcript.slice(mark.end, end).trim() });
-    });
-  }
-
-  for (const piece of pieces) {
-    const sentences = splitSentences(piece.text);
-    const kept: string[] = [];
-    for (const sentence of sentences) {
-      const deviation = readDeviation(sentence);
-      if (deviation) {
-        for (const number of deviation.numbers) {
+  for (const sentence of splitSentences(transcript)) {
+    for (const fragment of keywordFragments(sentence)) {
+      if (fragment.keyword) openSection = fragment.keyword;
+      const step = fragment.keyword === null || fragment.keyword === 'procedure' ? extractStep(fragment.text) : null;
+      if (step) {
+        const note = cleanNotebookSentence(dropLeadingI(step.note));
+        for (const number of step.numbers) {
           const match = findStep(input.steps, number);
-          const materialItem = materialLine(deviation.note, input.materials);
           deviations.push({
             id: input.nextId(),
             utteranceId: input.utteranceId,
             stepNumber: match ? match.number : null,
             parsedStepNumber: number,
-            text: deviation.note,
+            text: note,
             rawText: sentence,
             startedAt: input.startedAt,
             endedAt: input.endedAt,
             status: match ? 'matched' : 'unmatched',
-            materialItem,
+            materialItem: null,
           });
         }
         continue;
       }
-      if (sentence.trim()) kept.push(sentence.trim());
+      const prose = cleanNotebookSentence(fragment.text);
+      if (!prose) continue;
+      blocks.push({
+        id: input.nextId(),
+        section: openSection ?? 'unmatched',
+        text: prose,
+        rawText: sentence,
+        utteranceId: input.utteranceId,
+        startedAt: input.startedAt,
+        endedAt: input.endedAt,
+      });
     }
-    const prose = kept.join(' ').trim();
-    if (!prose) {
-      if (piece.section && CONTENT_SECTIONS.has(piece.section)) openSection = piece.section;
-      continue;
-    }
-    const routed = piece.section && CONTENT_SECTIONS.has(piece.section) ? piece.section : null;
-    blocks.push({
-      id: input.nextId(),
-      section: routed ?? 'unmatched',
-      text: prose,
-      rawText: prose,
-      utteranceId: input.utteranceId,
-      startedAt: input.startedAt,
-      endedAt: input.endedAt,
-    });
-    if (routed) openSection = routed;
   }
   return { blocks, deviations, openSection };
 }
 
-export function deviationLabel(item: Pick<ElnDeviation, 'stepNumber' | 'text'>): string {
-  return item.stepNumber ? `Deviation from step ${item.stepNumber}: ${item.text}` : `Deviation: ${item.text}`;
+export function cleanNotebookSentence(text: string): string {
+  let value = stripFillers(text).replace(/\s+/g, ' ').trim();
+  if (!value) return '';
+  value = value.replace(new RegExp(`(${NUMBER_SPAN})\\s*kb\\b`, 'gi'), (_, raw: string) => `${digit(raw)} kb`);
+  value = value.replace(new RegExp(`(${NUMBER_SPAN})\\s*base\\s+pairs\\b`, 'gi'), (_, raw: string) => `${digit(raw)} bp`);
+  value = value.replace(new RegExp(`(${NUMBER_SPAN})\\s*bp\\b`, 'gi'), (_, raw: string) => `${digit(raw)} bp`);
+  value = value.replace(new RegExp(`(${NUMBER_SPAN})\\s*microlit(?:er|re)s?\\b`, 'gi'), (_, raw: string) => `${digit(raw)} µL`);
+  value = value.replace(new RegExp(`(${NUMBER_SPAN})\\s*millilit(?:er|re)s?\\b`, 'gi'), (_, raw: string) => `${digit(raw)} mL`);
+  value = value.replace(new RegExp(`(${NUMBER_SPAN})\\s*micrograms?\\b`, 'gi'), (_, raw: string) => `${digit(raw)} µg`);
+  value = value.replace(new RegExp(`(${NUMBER_SPAN})\\s*micromolars?\\b`, 'gi'), (_, raw: string) => `${digit(raw)} µM`);
+  value = value.replace(new RegExp(`(${NUMBER_SPAN})\\s*millimolars?\\b`, 'gi'), (_, raw: string) => `${digit(raw)} mM`);
+  value = value.replace(new RegExp(`(${NUMBER_SPAN})\\s*minutes?\\b`, 'gi'), (_, raw: string) => `${digit(raw)} min`);
+  value = value.replace(new RegExp(`(${NUMBER_SPAN})\\s*seconds?\\b`, 'gi'), (_, raw: string) => `${digit(raw)} s`);
+  value = value.replace(new RegExp(`(${NUMBER_SPAN})\\s*x\\s*g\\b`, 'gi'), (_, raw: string) => `${digit(raw)} × g`);
+  value = value.replace(/\brpm\b/gi, 'rpm');
+  value = value.replace(/\bdegrees?(?:\s+celsius|\s+c)\b/gi, '°C');
+  value = value.replace(/\s+/g, ' ').trim();
+  value = capitalizeFirstLetter(value);
+  if (!/[.!?]$/.test(value)) value = `${value}.`;
+  return value;
 }
 
-export function materialDeviationLabel(item: Pick<ElnDeviation, 'stepNumber' | 'text'>): string {
-  return item.stepNumber ? `Deviation (step ${item.stepNumber}): ${item.text}` : `Deviation: ${item.text}`;
+export function adjustmentLabel(item: Pick<ElnDeviation, 'stepNumber' | 'text'>): string {
+  return item.stepNumber ? `Adjustment (step ${item.stepNumber}): ${item.text}` : `Adjustment: ${item.text}`;
 }
 
 export function capitalizeFirstLetter(text: string): string {
@@ -130,14 +120,48 @@ export function calendarDate(iso: string): string {
   return `${date.getUTCDate()} ${months[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
+function keywordFragments(sentence: string): Array<{ keyword: ElnSectionId | null; text: string }> {
+  const fragments: Array<{ keyword: ElnSectionId | null; text: string }> = [];
+  let rest = sentence.trim();
+  let keyword: ElnSectionId | null = null;
+  const start = rest.match(START_KEYWORD);
+  if (start) {
+    keyword = sectionForKeyword(start[0]);
+    rest = rest.slice(start[0].length).trim();
+  }
+  const colon = new RegExp(`\\b(?:${KEYWORD})\\s*:\\s*`, 'i');
+  const found = rest.match(colon);
+  if (found && found.index !== undefined && found.index > 0) {
+    fragments.push({ keyword, text: rest.slice(0, found.index).trim() });
+    keyword = sectionForKeyword(found[0]);
+    rest = rest.slice(found.index + found[0].length).trim();
+  }
+  fragments.push({ keyword, text: rest });
+  return fragments.filter((fragment) => fragment.text || fragment.keyword);
+}
+
 function sectionForKeyword(keyword: string): ElnSectionId {
   const folded = keyword.toLowerCase();
-  if (folded === 'step-by-step protocol' || folded === 'procedure') return 'procedure';
-  if (folded === 'observations') return 'observations';
-  if (folded === 'results') return 'results';
-  if (folded === 'conclusion') return 'conclusion';
-  if (folded === 'materials') return 'materials';
+  if (/step-by-step|^protocol|^procedure|^method/.test(folded)) return 'procedure';
+  if (/^observation|^note/.test(folded)) return 'observations';
+  if (/^result/.test(folded)) return 'results';
+  if (/^conclusion/.test(folded)) return 'conclusion';
+  if (/^material/.test(folded)) return 'materials';
   return 'objective';
+}
+
+function stripFillers(text: string): string {
+  return text.replace(/\b(?:um|uh)\b[,.]?/gi, ' ');
+}
+
+function dropLeadingI(text: string): string {
+  return text.replace(/^I\s+(?=[a-z])/, '');
+}
+
+function digit(raw: string): string {
+  const parsed = parseNumberExpression(raw);
+  if (parsed === null) return raw.trim();
+  return formatNumber(parsed);
 }
 
 function splitSentences(text: string): string[] {
@@ -146,33 +170,46 @@ function splitSentences(text: string): string[] {
   return cleaned.split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter(Boolean);
 }
 
-function readDeviation(sentence: string): { numbers: string[]; note: string } | null {
-  const match = sentence.match(/^(?:in\s+)?steps?\s+(.+)$/i);
-  if (!match) return null;
-  const rest = match[1] ?? '';
-  const tokens = rest.match(/[A-Za-z]+|\d+(?:\.\d+)*/g) ?? [];
+function extractStep(sentence: string): { numbers: string[]; note: string } | null {
+  const tokens = [...sentence.matchAll(/[A-Za-z]+|\d+(?:\.\d+)*/g)].map((match) => ({
+    text: match[0],
+    lower: match[0].toLowerCase(),
+    start: match.index ?? 0,
+    end: (match.index ?? 0) + match[0].length,
+  }));
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (!token || (token.lower !== 'step' && token.lower !== 'steps')) continue;
+    const list = readStepList(tokens.map((item) => item.text), index + 1);
+    if (!list) continue;
+    const previous = tokens[index - 1];
+    const start = previous?.lower === 'in' ? previous.start : token.start;
+    const end = tokens[list.next - 1]?.end ?? token.end;
+    const note = `${sentence.slice(0, start)} ${sentence.slice(end)}`.replace(/\s+/g, ' ').replace(/^[\s,;:.-]+|[\s,;:.-]+$/g, '').trim();
+    if (!note) return null;
+    return { numbers: list.numbers, note };
+  }
+  return null;
+}
+
+function readStepList(words: string[], index: number): { numbers: string[]; next: number } | null {
+  const tokens = words;
   const numbers: string[] = [];
-  let used = 0;
-  let index = 0;
-  while (index < tokens.length) {
-    const parsed = readNumber(tokens, index);
+  let cursor = index;
+  while (cursor < tokens.length) {
+    const parsed = readNumber(tokens, cursor);
     if (!parsed) break;
     numbers.push(parsed.number);
-    used = parsed.consumedChars;
-    index = parsed.next;
-    const separator = tokens[index]?.toLowerCase();
+    cursor = parsed.next;
+    const separator = tokens[cursor]?.toLowerCase();
     if (separator === 'and' || separator === 'or') {
-      index += 1;
+      cursor += 1;
       continue;
     }
     break;
   }
   if (numbers.length === 0) return null;
-  const consumed = tokens.slice(0, index).join(' ');
-  const note = rest.slice(rest.toLowerCase().indexOf(consumed.toLowerCase()) + consumed.length).replace(/^[\s,;:.-]+/, '').trim();
-  if (!note) return null;
-  void used;
-  return { numbers, note };
+  return { numbers, next: cursor };
 }
 
 function readNumber(tokens: string[], index: number): { number: string; next: number; consumedChars: number } | null {
@@ -198,18 +235,4 @@ function readNumber(tokens: string[], index: number): { number: string; next: nu
     }
   }
   return { number: String(value), next, consumedChars: 0 };
-}
-
-function materialLine(note: string, materials: MaterialGroup[]): string | null {
-  const folded = note.toLowerCase();
-  const nouns = MATERIAL_NOUNS.filter((noun) => folded.includes(noun));
-  if (nouns.length === 0) return null;
-  if (!/\d/.test(folded) && !/\b(instead|were|was)\b/.test(folded)) return null;
-  for (const group of materials) {
-    for (const item of group.items) {
-      const line = item.toLowerCase();
-      if (nouns.some((noun) => line.includes(noun))) return item;
-    }
-  }
-  return null;
 }

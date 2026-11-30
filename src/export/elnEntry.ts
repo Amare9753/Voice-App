@@ -1,7 +1,7 @@
 import fontkit from '@pdf-lib/fontkit';
 import { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from 'docx';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
-import { calendarDate, capitalizeFirstLetter, deviationLabel, materialDeviationLabel } from '../domain/eln';
+import { adjustmentLabel, calendarDate, capitalizeFirstLetter } from '../domain/eln';
 import type { ElnBlock, ElnDeviation, MaterialGroup, ProtocolTable, SessionRecord } from '../domain/types';
 import { assertSigned } from './gate';
 import { toPdfSafeText } from './pdfSafe';
@@ -15,11 +15,10 @@ export interface ElnEntryView {
   protocolReference: string;
   preamble: string;
   objective: string[];
-  materials: Array<MaterialGroup & { notes: string[][] }>;
-  steps: Array<{ number: string; text: string; deviations: string[] }>;
+  materials: MaterialGroup[];
+  steps: Array<{ number: string; text: string; adjustments: string[] }>;
   table: ProtocolTable | null;
   footnotes: string[];
-  deviationSummary: string[];
   observations: string[];
   results: string[];
   conclusion: string[];
@@ -40,19 +39,14 @@ export function elnEntryView(record: SessionRecord): ElnEntryView {
     protocolReference: entry.protocolReference,
     preamble: entry.preamble,
     objective: texts(entry.blocks, 'objective'),
-    materials: entry.materials.map((group) => ({
-      heading: group.heading,
-      items: group.items,
-      notes: group.items.map((item) => deviations.filter((deviation) => deviation.materialItem === item).map((deviation) => materialDeviationLabel(deviation))),
-    })),
+    materials: entry.materials,
     steps: entry.steps.map((step) => ({
       number: step.number,
       text: step.text,
-      deviations: deviations.filter((item) => item.stepNumber === step.number).map((item) => deviationLabel(item)),
+      adjustments: deviations.filter((item) => item.stepNumber === step.number).map((item) => adjustmentLabel(item)),
     })),
     table: entry.table,
     footnotes: entry.footnotes,
-    deviationSummary: deviations.map((item) => summaryLine(item)),
     observations: texts(entry.blocks, 'observations'),
     results: texts(entry.blocks, 'results'),
     conclusion: texts(entry.blocks, 'conclusion'),
@@ -77,16 +71,13 @@ export function renderElnEntryMarkdown(record: SessionRecord): string {
   lines.push('## 2. Materials', '');
   for (const group of view.materials) {
     lines.push(`### ${group.heading}`, '');
-    group.items.forEach((item, index) => {
-      lines.push(`• ${item}`);
-      for (const note of group.notes[index] ?? []) lines.push(`  ${note}`);
-    });
+    for (const item of group.items) lines.push(`• ${item}`);
     lines.push('');
   }
   lines.push('## 3. Procedure', '');
   for (const step of view.steps) {
     lines.push(`${step.number}. ${step.text}`, '');
-    for (const note of step.deviations) lines.push(`> ${note}`, '');
+    for (const note of step.adjustments) lines.push(`> ${note}`, '');
   }
   if (view.table) {
     lines.push(`## 4. ${view.table.title}`, '');
@@ -97,9 +88,7 @@ export function renderElnEntryMarkdown(record: SessionRecord): string {
     for (const note of view.footnotes) lines.push(note);
     lines.push('');
   }
-  lines.push('## 5. Observations', '', 'Protocol deviations', '');
-  for (const line of view.deviationSummary) lines.push(`- ${line}`);
-  lines.push('', 'General observations', '', ...paragraphs(view.observations));
+  lines.push('## 5. Observations', '', ...paragraphs(view.observations));
   lines.push('## 6. Results', '', ...paragraphs(view.results));
   lines.push('## 7. Conclusion', '', ...paragraphs(view.conclusion));
   lines.push(
@@ -140,15 +129,12 @@ export async function renderElnEntryDocx(record: SessionRecord): Promise<Uint8Ar
   ];
   for (const group of view.materials) {
     children.push(new Paragraph({ text: group.heading, heading: HeadingLevel.HEADING_2 }));
-    group.items.forEach((item, index) => {
-      children.push(new Paragraph({ text: `• ${item}` }));
-      for (const note of group.notes[index] ?? []) children.push(italic(note));
-    });
+    for (const item of group.items) children.push(new Paragraph({ text: `• ${item}` }));
   }
   children.push(new Paragraph({ text: '3. Procedure', heading: HeadingLevel.HEADING_1 }));
   for (const step of view.steps) {
     children.push(new Paragraph({ text: `${step.number}. ${step.text}` }));
-    for (const note of step.deviations) children.push(italic(note));
+    for (const note of step.adjustments) children.push(italic(note));
   }
   if (view.table) {
     children.push(new Paragraph({ text: `4. ${view.table.title}`, heading: HeadingLevel.HEADING_1 }));
@@ -162,9 +148,6 @@ export async function renderElnEntryDocx(record: SessionRecord): Promise<Uint8Ar
     for (const note of view.footnotes) children.push(italic(note));
   }
   children.push(new Paragraph({ text: '5. Observations', heading: HeadingLevel.HEADING_1 }));
-  children.push(new Paragraph({ text: 'Protocol deviations' }));
-  for (const line of view.deviationSummary) children.push(new Paragraph({ text: line }));
-  children.push(new Paragraph({ text: 'General observations' }));
   for (const text of view.observations) children.push(new Paragraph({ text }));
   children.push(new Paragraph({ text: '6. Results', heading: HeadingLevel.HEADING_1 }));
   for (const text of view.results) children.push(new Paragraph({ text }));
@@ -288,13 +271,12 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
     draw(group.heading, 11, bold, ink, 2);
     group.items.forEach((item, index) => {
       draw(`• ${item}`, 11, font, ink, 1);
-      for (const note of group.notes[index] ?? []) noteBox(note);
     });
   }
   section('3. Procedure');
   for (const step of view.steps) {
     draw(`${step.number}. ${step.text}`, 11, font, ink, 2);
-    for (const note of step.deviations) noteBox(note);
+    for (const note of step.adjustments) noteBox(note);
   }
   if (view.table && view.table.headers.length) {
     section(`4. ${view.table.title}`);
@@ -302,10 +284,6 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
     for (const footnote of view.footnotes) draw(footnote, 9, italic, grey, 1);
   }
   section('5. Observations');
-  draw('Protocol deviations', 11, bold, ink, 2);
-  for (const item of view.deviationSummary) draw(item, 11, font);
-  if (view.deviationSummary.length === 0) draw('None.', 11, font);
-  draw('General observations', 11, bold, ink, 2);
   for (const text of view.observations) draw(text, 11, font);
   section('6. Results');
   for (const text of view.results) draw(text, 11, font);
@@ -406,10 +384,6 @@ function glyphsFor(face: { glyphForCodePoint: (code: number) => { id: number } }
 
 function texts(blocks: ElnBlock[], section: ElnBlock['section']): string[] {
   return blocks.filter((block) => block.section === section).map((block) => capitalizeFirstLetter(block.text));
-}
-
-function summaryLine(item: ElnDeviation): string {
-  return item.stepNumber ? `Step ${item.stepNumber}: ${item.text}` : `Unassigned: ${item.text}`;
 }
 
 function orderedDeviations(items: ElnDeviation[]): ElnDeviation[] {

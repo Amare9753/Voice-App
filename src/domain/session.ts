@@ -130,6 +130,48 @@ export function editElnBlock(record: SessionRecord, blockId: string, patch: Part
   }, now);
 }
 
+export function moveElnSentence(
+  record: SessionRecord,
+  id: string,
+  target: { section: ElnBlock['section'] } | { stepNumber: string | null },
+  now: string,
+): SessionRecord {
+  ensureDraft(record);
+  if (!record.eln) return record;
+  const block = record.eln.blocks.find((item) => item.id === id);
+  const deviation = record.eln.deviations.find((item) => item.id === id);
+  const source = block ?? deviation;
+  if (!source) return record;
+  const blocks = record.eln.blocks.filter((item) => item.id !== id);
+  const deviations = record.eln.deviations.filter((item) => item.id !== id);
+  if ('stepNumber' in target) {
+    const match = target.stepNumber ? findStep(record.eln.steps, target.stepNumber) : undefined;
+    deviations.push({
+      id,
+      utteranceId: source.utteranceId,
+      stepNumber: match ? match.number : null,
+      parsedStepNumber: deviation?.parsedStepNumber ?? target.stepNumber,
+      text: source.text,
+      rawText: source.rawText,
+      startedAt: source.startedAt,
+      endedAt: source.endedAt,
+      status: match ? 'reassigned' : 'unmatched',
+      materialItem: null,
+    });
+  } else {
+    blocks.push({
+      id,
+      section: target.section,
+      text: source.text,
+      rawText: source.rawText,
+      utteranceId: source.utteranceId,
+      startedAt: source.startedAt,
+      endedAt: source.endedAt,
+    });
+  }
+  return touch({ ...record, eln: { ...record.eln, blocks, deviations } }, now);
+}
+
 export function editElnDeviation(record: SessionRecord, deviationId: string, text: string, now: string): SessionRecord {
   ensureDraft(record);
   if (!record.eln) return record;
@@ -178,7 +220,6 @@ export function applyElnTranscript(record: SessionRecord, input: {
     transcript: input.rawText,
     openSection: record.eln.openSection,
     steps: record.eln.steps,
-    materials: record.eln.materials,
     utteranceId: input.utteranceId,
     startedAt: input.startedAt,
     endedAt: input.endedAt,

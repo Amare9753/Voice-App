@@ -78,56 +78,73 @@ describe('PCR template', () => {
 
 describe('ELN keyword routing and deviations', () => {
   const steps = templateSteps(parseTemplateDocument(PCR_TEMPLATE_TEXT).steps, sequentialIds('step').next);
-  const materials = parseTemplateDocument(PCR_TEMPLATE_TEXT).materials;
 
-  it('routes a spoken entry and keeps step deviations, including spoken numbers', () => {
-    const routed = routeElnTranscript({
-      transcript: 'Objective: amplify the GAPDH fragment from HeLa cDNA. In step 4 it was not placed on ice. Step 2, the tubes were 1 mL tubes. Observations: a faint smear in lane 3. Results: a single band at about 500 bp. Conclusion: amplification successful.',
-      openSection: null,
-      steps,
-      materials,
-      utteranceId: 'utt-1',
-      startedAt: '2026-11-30T12:00:00.000Z',
-      endedAt: '2026-11-30T12:00:20.000Z',
+  const base = {
+    openSection: null as null,
+    steps,
+    utteranceId: 'utt-1',
+    startedAt: '2026-11-30T12:00:00.000Z',
+    endedAt: '2026-11-30T12:00:20.000Z',
+  };
+
+  it('routes the two example sentences and cleans units', () => {
+    const observation = routeElnTranscript({
+      ...base,
+      transcript: 'Observation: I am seeing a faint band around 1kb in lane 1',
       nextId: sequentialIds('eln').next,
     });
-    expect(routed.blocks.map((block) => [block.section, block.text])).toEqual([
-      ['objective', 'amplify the GAPDH fragment from HeLa cDNA.'],
-      ['observations', 'a faint smear in lane 3.'],
-      ['results', 'a single band at about 500 bp.'],
-      ['conclusion', 'amplification successful.'],
+    expect(observation.blocks.map((block) => [block.section, block.text])).toEqual([
+      ['observations', 'I am seeing a faint band around 1 kb in lane 1.'],
     ]);
-    expect(routed.deviations.map((item) => [item.stepNumber, item.text, item.materialItem])).toEqual([
-      ['4', 'it was not placed on ice.', null],
-      ['2', 'the tubes were 1 mL tubes.', 'Thin-walled 0.2 mL PCR tubes (or 0.5 mL tubes)'],
+    expect(observation.deviations).toEqual([]);
+
+    const protocol = routeElnTranscript({
+      ...base,
+      transcript: 'Protocol: In step 2, I added an extra 10 microliters to ensure accuracy',
+      nextId: sequentialIds('eln').next,
+    });
+    expect(protocol.blocks).toEqual([]);
+    expect(protocol.deviations.map((item) => [item.stepNumber, item.text])).toEqual([
+      ['2', 'Added an extra 10 µL to ensure accuracy.'],
     ]);
-    expect(routed.blocks.some((block) => block.section === 'unmatched')).toBe(false);
+    expect(protocol.openSection).toBe('procedure');
   });
 
-  it('accepts spoken step numbers and flags text with no section', () => {
+  it('keeps the section across recordings and ignores a mid-sentence result', () => {
     const first = routeElnTranscript({
-      transcript: 'the gel photo is on the bench. step four, the tube was left at room temperature.',
-      openSection: null,
-      steps,
-      materials,
-      utteranceId: 'utt-2',
-      startedAt: '2026-11-30T12:01:00.000Z',
-      endedAt: '2026-11-30T12:01:08.000Z',
+      ...base,
+      transcript: 'um objective amplify GAPDH from HeLa cDNA. protocol in step two I added an extra ten microliters to ensure accuracy',
       nextId: sequentialIds('eln').next,
     });
-    expect(first.blocks.map((block) => block.section)).toEqual(['unmatched']);
-    expect(first.deviations[0]).toMatchObject({ stepNumber: '4', text: 'the tube was left at room temperature.', status: 'matched' });
+    expect(first.blocks.map((block) => [block.section, block.text])).toEqual([
+      ['objective', 'Amplify GAPDH from HeLa cDNA.'],
+    ]);
+    expect(first.deviations[0]).toMatchObject({ stepNumber: '2', text: 'Added an extra 10 µL to ensure accuracy.' });
+
     const second = routeElnTranscript({
-      transcript: 'the band was sharper after a longer run.',
-      openSection: 'observations',
-      steps,
-      materials,
-      utteranceId: 'utt-3',
-      startedAt: '2026-11-30T12:02:00.000Z',
-      endedAt: '2026-11-30T12:02:06.000Z',
+      ...base,
+      transcript: 'observation I am seeing a faint band around 1kb in lane 1. step four it was not placed on ice. results a single band at about five hundred base pairs. conclusion amplification successful',
+      openSection: first.openSection,
       nextId: sequentialIds('eln').next,
     });
-    expect(second.blocks[0]).toMatchObject({ section: 'observations', text: 'the band was sharper after a longer run.' });
+    expect(second.blocks.map((block) => [block.section, block.text])).toEqual([
+      ['observations', 'I am seeing a faint band around 1 kb in lane 1.'],
+      ['results', 'A single band at about 500 bp.'],
+      ['conclusion', 'Amplification successful.'],
+    ]);
+    expect(second.deviations.map((item) => [item.stepNumber, item.text])).toEqual([
+      ['4', 'It was not placed on ice.'],
+    ]);
+
+    const stuck = routeElnTranscript({
+      ...base,
+      transcript: 'the result was a smear on the gel.',
+      openSection: 'objective',
+      nextId: sequentialIds('eln').next,
+    });
+    expect(stuck.blocks.map((block) => block.section)).toEqual(['objective']);
+    expect(stuck.openSection).toBe('objective');
+    expect(stuck.deviations).toEqual([]);
   });
 
   it('writes an entry document with deviations and no provenance timestamps', async () => {
@@ -167,10 +184,10 @@ describe('ELN keyword routing and deviations', () => {
     expect(markdown).toContain('ASM PCR Protocol (Erica Suchman, 2011/2016), American Society for Microbiology');
     expect(markdown).toContain('Amplify the GAPDH fragment from HeLa cDNA.');
     expect(markdown).toContain('A faint smear in lane 3.');
-    expect(markdown).toContain('Deviation from step 4: it was not placed on ice.');
-    expect(markdown).toContain('Deviation (step 2): the tubes were 1 mL tubes.');
-    expect(markdown.indexOf('Step 2:')).toBeLessThan(markdown.indexOf('Step 4:'));
-    expect(markdown).toContain('General observations');
+    expect(markdown).toContain('Adjustment (step 4):');
+    expect(markdown).toContain('Adjustment (step 2):');
+    expect(markdown).not.toContain('Protocol deviations');
+    expect(markdown).not.toContain('Deviation');
     expect(markdown).toContain('0.1–1 µg');
     expect(markdown).toContain('10×');
     expect(markdown).toContain('→');
@@ -180,7 +197,6 @@ describe('ELN keyword routing and deviations', () => {
     expect(markdown).toContain('• Template DNA');
     expect(markdown).toContain('Place on ice.');
     expect(markdown).toContain('Annealing');
-    expect(markdown).toContain('Protocol deviations');
     expect(markdown).toContain('Witnessed/Reviewed by');
     expect(markdown).toContain('Recorded in Voice-App');
     expect(markdown).not.toContain('Source utterance');
@@ -193,18 +209,20 @@ describe('ELN keyword routing and deviations', () => {
     expect(docx).toContain('30 s – 1 min');
     expect(docx).toContain('—');
     expect(docx).toContain('• Template DNA');
-    expect(docx).toContain('Deviation (step 2):');
-    expect(docx).toContain('General observations');
+    expect(docx).toContain('Adjustment (step 2):');
+    expect(docx).not.toContain('Protocol deviations');
+    expect(docx).not.toContain('Deviation');
     expect(docx).toContain('Amplify the GAPDH');
 
     const pdf = await pdfText(await renderElnEntryPdf(record));
     expect(pdf).toContain('ELN-2026-0001');
-    expect(pdf).toContain('Deviation from step 4: it was not placed on ice.');
-    expect(pdf).toContain('Deviation (step 2): the tubes were 1 mL tubes.');
+    expect(pdf).toContain('Adjustment (step 4):');
+    expect(pdf).toContain('Adjustment (step 2):');
+    expect(pdf).not.toContain('Protocol deviations');
+    expect(pdf).not.toContain('Deviation');
     expect(pdf).toContain('Page 1 of');
     expect(pdf).toContain('Recorded in Voice-App');
     expect(pdf).toContain('Annealing');
-    expect(pdf).toContain('General observations');
     expect(pdf).toContain('0.1–1 µg');
     expect(pdf).toContain('10×');
     expect(pdf).toContain('→');

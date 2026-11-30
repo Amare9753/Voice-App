@@ -298,7 +298,7 @@ export function Capture({ id }: { id: string }) {
         <article className="card">
           <p className="kicker">Entry {record.eln.entryId}</p>
           <strong>{record.eln.templateName}</strong>
-          <p className="meta">Say Objective, Observations, Results, or Conclusion. Name a step to record a deviation.</p>
+          <p className="meta">Name a section, then keep talking. Say step 2 to adjust that step. Everything stays in one entry.</p>
         </article>
       ) : null}
       {record.protocol ? (

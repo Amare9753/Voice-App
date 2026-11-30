@@ -193,16 +193,27 @@ ol.steps li { font-size: 16px; }
 .paper p { margin: 0 0 8px; font-size: 16px; }
 .paper-meta { color: var(--muted); font-size: 14px; }
 .paper-gap { height: 8px; }
-.deviation {
-  background: #f4f4f4;
-  border: 1px solid #9aa0a6;
-  border-radius: 12px;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.entry { display: flex; flex-direction: column; gap: 12px; }
+.entry-section { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+.entry-section h3 { margin: 0; font-size: 18px; letter-spacing: 0; text-transform: none; color: var(--ink); }
+.entry-label { margin: 8px 0 0; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.entry-line {
+  margin: 0;
+  min-height: 44px;
+  padding: 8px 0;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  text-align: left;
+  font-size: 17px;
+  font-weight: 450;
+  line-height: 1.4;
 }
-.deviation p { margin: 0; font-style: italic; }
+button.entry-line { width: 100%; }
+.entry-sentence.low .entry-line { background: var(--low); padding: 8px; }
+.entry-edit { display: flex; flex-direction: column; gap: 8px; padding-bottom: 8px; }
 .paper .mod {
   margin: 8px 0 12px;
   padding: 10px 12px;
