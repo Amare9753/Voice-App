@@ -36,6 +36,11 @@ export default defineConfig(({ command }) => {
         },
       }),
     ],
+    server: {
+      fs: {
+        allow: [new URL('..', import.meta.url).pathname],
+      },
+    },
     resolve: {
       alias: {
         '@core': new URL('../src', import.meta.url).pathname,

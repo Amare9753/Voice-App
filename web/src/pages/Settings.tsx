@@ -2,21 +2,41 @@ import { useEffect, useState } from 'react';
 import { createId } from '@core/domain/ids';
 import { verifyEntryFile, type VerificationResult } from '@core/domain/integrity';
 import { createEmptySession } from '@core/domain/session';
+import type { VocabularyEntry } from '@core/domain/types';
+import { addVocabularyEntry, removeVocabularyEntry } from '@core/domain/vocabulary';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
 
 type Theme = 'light' | 'dark';
+
+function shownTerms(terms: VocabularyEntry[]): VocabularyEntry[] {
+  const pinned = ['taq', 'dntp', 'mgcl2', 'ul'];
+  return [...terms].sort((a, b) => {
+    const ai = pinned.indexOf(a.spoken.trim().toLowerCase());
+    const bi = pinned.indexOf(b.spoken.trim().toLowerCase());
+    if (ai !== -1 || bi !== -1) return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+    return a.spoken.localeCompare(b.spoken);
+  });
+}
 
 export function SettingsPage() {
   const db = useNotebook();
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'));
   const [check, setCheck] = useState<VerificationResult | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
+  const [commandsOn, setCommandsOn] = useState(() => localStorage.getItem('voice-commands') !== '0');
+  const [terms, setTerms] = useState<VocabularyEntry[]>([]);
+  const [heard, setHeard] = useState('');
+  const [written, setWritten] = useState('');
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('voice-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    void db.listVocabulary().then(setTerms);
+  }, [db]);
 
   async function verify(file: File | undefined) {
     if (!file) return;
@@ -63,6 +83,41 @@ export function SettingsPage() {
           <i />
         </button>
       </section>
+      <section className="settings-group" id="voice-commands">
+        <h2>Voice commands</h2>
+        <label className="switch">Commands while recording
+          <input type="checkbox" checked={commandsOn} onChange={(event) => {
+            setCommandsOn(event.target.checked);
+            localStorage.setItem('voice-commands', event.target.checked ? '1' : '0');
+          }} />
+        </label>
+        <p className="meta">A command counts only when the whole utterance is the command, with an optional “Voice app” at the start.</p>
+      </section>
+      <section className="settings-group" id="vocabulary">
+        <h2>Vocabulary</h2>
+        <p className="meta">Heard as, then written as. Whole words only. You can delete any default.</p>
+        <input id="vocab-heard" type="text" value={heard} placeholder="Heard as, e.g. mgcl2" onChange={(event) => setHeard(event.target.value)} />
+        <input id="vocab-written" type="text" value={written} placeholder="Write as, e.g. MgCl2" onChange={(event) => setWritten(event.target.value)} />
+        <button type="button" className="btn primary" disabled={!heard.trim() || !written.trim()} onClick={() => {
+          const next = addVocabularyEntry(terms, { id: createId(), spoken: heard.trim(), canonical: written.trim(), kind: 'term' });
+          setTerms(next);
+          setHeard('');
+          setWritten('');
+          void db.saveVocabulary(next);
+        }}>Add term</button>
+        <div className="vocab-list" id="vocab-list">
+          {shownTerms(terms).map((entry) => (
+            <div key={entry.id} className="vocab-row">
+              <span>{entry.spoken} → {entry.canonical}</span>
+              <button type="button" className="text-btn" onClick={() => {
+                const next = removeVocabularyEntry(terms, entry.id);
+                setTerms(next);
+                void db.saveVocabulary(next);
+              }}>Delete</button>
+            </div>
+          ))}
+        </div>
+      </section>
       <section className="settings-group" id="verify-file">
         <h2>Verify a file</h2>
         <p className="meta">Pick an exported JSON record. The check stays on this phone.</p>
@@ -77,7 +132,7 @@ export function SettingsPage() {
         ) : null}
         {checkError ? <p className="banner warn">{checkError}</p> : null}
       </section>
-      <p className="fine">Version 0.8.0. Stays on this phone.</p>
+      <p className="fine">Version 0.9.0. Stays on this phone.</p>
     </main>
   );
 }

@@ -138,7 +138,7 @@ export function auditLines(record: SessionRecord, options: ExportOptions): Docum
   if (record.photos.length > 0) {
     lines.push({ kind: 'heading', text: 'Photos' });
     for (const photo of record.photos) {
-      lines.push({ kind: 'body', text: `${photo.capturedAt} ${photo.caption || 'Untitled photo'} (${photo.id}).` });
+      lines.push({ kind: 'body', text: `${photo.capturedAt} ${photo.section ?? 'unassigned'} ${photo.caption || 'Untitled photo'}${photo.addendum ? ' addendum' : ''}${photo.contentHash ? ` sha256 ${photo.contentHash}` : ''} (${photo.id}).` });
       if (photo.ocrText) lines.push({ kind: 'body', text: `OCR ${photo.ocrEngine ?? 'unknown'}: ${photo.ocrText}` });
       for (const suggestion of photo.suggestions) {
         lines.push({ kind: 'body', text: `${suggestion.decision} ${suggestion.kind} ${suggestion.value}. Evidence: ${suggestion.evidence}` });
