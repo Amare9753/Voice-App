@@ -1028,6 +1028,10 @@ th { color: var(--muted); font-weight: 650; background: var(--surface); }
   outline: 2px solid var(--link);
   outline-offset: 3px;
 }
+.page-head h1:focus,
+.page-head h1:focus-visible {
+  outline: none;
+}
 @media (prefers-reduced-motion: reduce) {
   .wave.live span { height: 8px !important; transition: none !important; }
   .alert-banner, .undo-bar, .live-label i { animation: none !important; }

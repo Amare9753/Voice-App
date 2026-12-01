@@ -165,6 +165,8 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       setStatus('Recording');
       cue('start');
       announce('Recording started');
+      const current = recordRef.current;
+      if (current) void trackedSave(() => db.saveSession(current));
       vadRef.current = INITIAL_VAD;
       await recorderRef.current.start((frame, sampleRate) => {
         let sum = 0;
