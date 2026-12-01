@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { go, type Route } from '../route';
+import { useRecording } from './recording';
 
 export function tabFor(route: Route): 'notebook' | 'templates' | 'record' | 'settings' {
   if (route.name === 'templates' || route.name === 'template') return 'templates';
@@ -10,6 +11,7 @@ export function tabFor(route: Route): 'notebook' | 'templates' | 'record' | 'set
 
 export function AppShell({ route, children }: { route: Route; children: ReactNode }) {
   const tab = tabFor(route);
+  const recording = useRecording();
   return (
     <div className="app-shell">
       {children}
@@ -31,8 +33,8 @@ export function AppShell({ route, children }: { route: Route; children: ReactNod
             Settings
           </button>
         </div>
-        <button type="button" className={tab === 'record' ? 'tab-record on' : 'tab-record'} aria-label="Record" onClick={() => go({ name: 'record' })}>
-          <span className="tab-record-dot" />
+        <button type="button" className={recording.listening ? 'tab-record stop' : tab === 'record' ? 'tab-record on' : 'tab-record'} aria-label={recording.listening ? 'Stop' : 'Record'} onClick={recording.toggle}>
+          {recording.listening ? <span className="tab-record-square" /> : <span className="tab-record-dot" />}
         </button>
       </nav>
     </div>

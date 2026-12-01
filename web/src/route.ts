@@ -8,7 +8,7 @@ export type Route =
   | { name: 'protocol'; id: string; sessionId: string | null }
   | { name: 'templates' }
   | { name: 'template'; id: string }
-  | { name: 'record' }
+  | { name: 'record'; sessionId: string | null }
   | { name: 'settings' }
   | { name: 'entry'; id: string; phase: 'review' | 'sign' };
 
@@ -20,7 +20,8 @@ export function parseHash(hash: string): Route {
   if (name === 'protocol' && id) return { name, id, sessionId: link === 'for' && sessionId ? sessionId : null };
   if (name === 'templates') return { name };
   if (name === 'template' && id) return { name, id };
-  if (name === 'record' || name === 'settings') return { name };
+  if (name === 'record') return { name, sessionId: id ?? null };
+  if (name === 'settings') return { name };
   if (name === 'entry' && id) return { name, id, phase: link === 'sign' ? 'sign' : 'review' };
   if (name === 'vocabulary' || name === 'model') return { name };
   return { name: 'home' };
@@ -29,7 +30,8 @@ export function parseHash(hash: string): Route {
 export function go(route: Route): void {
   let hash = '#/';
   if (route.name === 'capture' || route.name === 'review') hash = `#/${route.name}/${encodeURIComponent(route.id)}`;
-  else if (route.name === 'vocabulary' || route.name === 'model' || route.name === 'templates' || route.name === 'record' || route.name === 'settings') hash = `#/${route.name}`;
+  else if (route.name === 'vocabulary' || route.name === 'model' || route.name === 'templates' || route.name === 'settings') hash = `#/${route.name}`;
+  else if (route.name === 'record') hash = route.sessionId ? `#/record/${encodeURIComponent(route.sessionId)}` : '#/record';
   else if (route.name === 'entry') hash = route.phase === 'sign' ? `#/entry/${encodeURIComponent(route.id)}/sign` : `#/entry/${encodeURIComponent(route.id)}`;
   else if (route.name === 'template') hash = `#/template/${encodeURIComponent(route.id)}`;
   else if (route.name === 'protocols') hash = route.sessionId ? `#/protocols/for/${encodeURIComponent(route.sessionId)}` : '#/protocols';

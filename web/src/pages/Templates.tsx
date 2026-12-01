@@ -72,16 +72,11 @@ export function Templates() {
         {templates.map((template) => (
           <article key={template.id} className="lib-card">
             <strong>{template.name}</strong>
-            <span className="meta">{template.builtin ? 'Built in' : template.fileName} · {template.steps.length} steps · Last used {template.id === 'builtin-pcr' ? '30 Nov 2026' : '—'}</span>
+            <span className="meta">{template.builtin ? 'Built in' : template.fileName} · {template.steps.length} steps</span>
             <button type="button" className="btn primary" onClick={() => void useTemplate(db, template)}>Use template</button>
             <button type="button" className="text-btn" onClick={() => go({ name: 'template', id: template.id })}>Edit steps</button>
           </article>
         ))}
-        <article className="lib-card">
-          <strong>Plasmid prep</strong>
-          <span className="meta">Sample · 6 steps · Last used 21 Nov 2026</span>
-          <button type="button" className="btn primary" onClick={() => go({ name: 'entry', id: 'ELN-2026-0003', phase: 'review' })}>Use template</button>
-        </article>
       </div>
     </main>
   );
@@ -155,5 +150,5 @@ async function useTemplate(db: ReturnType<typeof useNotebook>, template: Protoco
     { entryId: nextEntryId(existing, year), now },
   );
   await db.saveSession(record);
-  go({ name: 'capture', id: record.id });
+  go({ name: 'record', sessionId: record.id });
 }

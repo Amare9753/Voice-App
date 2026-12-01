@@ -18,7 +18,7 @@ export function SettingsPage() {
   async function blank() {
     const record = createEmptySession({ id: createId(), title: 'Bench note', now: new Date().toISOString() });
     await db.saveSession(record);
-    go({ name: 'capture', id: record.id });
+    go({ name: 'record', sessionId: record.id });
   }
 
   return (
@@ -49,7 +49,7 @@ export function SettingsPage() {
           <i />
         </button>
       </section>
-      <p className="fine">Version 0.5.0. This layout is a preview. Capture, review, and export still use the working screens.</p>
+      <p className="fine">Version 0.6.0. Stays on this phone.</p>
     </main>
   );
 }
