@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { adjustmentLabel } from '@core/domain/eln';
 import { editElnBlock, editElnDeviation, moveElnSentence, updateElnHeader } from '@core/domain/session';
 import type { ElnBlock, ElnSectionId, ProtocolStep, SessionRecord } from '@core/domain/types';
+import { emptySection } from '@core/domain/presentation';
 import { offerUndo } from '../a11y';
+import { go } from '../route';
 import { SpokenTableView, tablesFor } from './SpokenTables';
 import type { ExportFormat } from '@core/export/bundle';
 
@@ -71,10 +73,21 @@ export function ElnPanel({
         const sentences = entry.blocks.filter((block) => block.section === section);
         const tables = tablesFor(record, section);
         const showSteps = section === 'procedure';
-        if (!showSteps && section !== 'materials' && sentences.length === 0 && tables.length === 0 && section !== 'objective') return null;
+        const materialCount = section === 'materials' ? entry.materials.reduce((sum, group) => sum + group.items.length, 0) : 0;
+        const stepCount = showSteps ? entry.steps.length : 0;
+        const isEmpty = sentences.length === 0 && tables.length === 0 && materialCount === 0 && stepCount === 0;
         return (
-          <div key={section} className="entry-section">
+          <div key={section} className="entry-section card">
             <h2>{LABELS[section]}</h2>
+            {isEmpty ? (
+              <div className="empty-state">
+                <p>{emptySection(LABELS[section], signed).message}</p>
+                <button type="button" className="btn primary" onClick={() => {
+                  if (signed) document.getElementById('addendum-text')?.focus();
+                  else go({ name: 'record', sessionId: record.id });
+                }}>{emptySection(LABELS[section], signed).action}</button>
+              </div>
+            ) : null}
             {section === 'materials' ? entry.materials.map((group) => (
               <div key={group.heading}>
                 <p className="entry-label">{group.heading}</p>

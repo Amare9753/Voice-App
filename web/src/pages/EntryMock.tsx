@@ -1,15 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createId } from '@core/domain/ids';
 import { entryProject } from '@core/domain/notebookList';
 import { addAddendum } from '@core/domain/session';
 import { formatStamp } from '@core/domain/integrity';
+import { EMPTY_ADDENDA, EMPTY_FILES, currentSectionId, emptySection, entryByline, entryDetailFields, fadeEdges } from '@core/domain/presentation';
 import type { ElnSectionId, SessionRecord } from '@core/domain/types';
 import { useNotebook } from '../notebook';
 import { formatBytes } from '@core/domain/attachments';
 import { trackedSave } from '../a11y';
 import { AutosaveNote } from '../Autosave';
+import { StatusBadge } from '../chrome';
 import { storeAttachment } from '../files';
-import { attachPhoto, PhotoFigures, useEntryPhotos } from '../photos';
+import { attachPhoto, PhotoFigures, useEntryPhotos, type ShownPhoto } from '../photos';
 import { SpokenTableView, tablesFor } from './SpokenTables';
 import { go } from '../route';
 
@@ -33,6 +35,9 @@ export function EntryView({ id }: { id: string }) {
   const [photoSection, setPhotoSection] = useState<ElnSectionId>('results');
   const [bench, setBench] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
+  const [activeSection, setActiveSection] = useState<string>('objective');
+  const [fade, setFade] = useState({ start: false, end: false });
+  const navRef = useRef<HTMLElement>(null);
   const photos = useEntryPhotos(db, record);
 
   useEffect(() => {
@@ -52,6 +57,34 @@ export function EntryView({ id }: { id: string }) {
     };
   }, [db, id]);
 
+  const sectionIds = INDEX.filter(([target]) => target !== 'cycler' || record?.eln?.table).map(([target]) => target);
+
+  useEffect(() => {
+    if (!record) return;
+    const sync = () => {
+      const nodes = sectionIds.map((id) => document.getElementById(id)).filter((node): node is HTMLElement => Boolean(node));
+      const bar = document.getElementById('section-bar');
+      const marker = (bar?.getBoundingClientRect().bottom ?? 0) + 8;
+      const nextSection = currentSectionId(nodes.map((node) => node.id), nodes.map((node) => node.getBoundingClientRect().top), marker);
+      setActiveSection((current) => (current === nextSection ? current : nextSection));
+      const nav = navRef.current;
+      if (nav) {
+        const nextFade = fadeEdges(nav.scrollLeft, nav.scrollWidth, nav.clientWidth);
+        setFade((current) => (current.start === nextFade.start && current.end === nextFade.end ? current : nextFade));
+      }
+    };
+    sync();
+    window.addEventListener('scroll', sync, { passive: true });
+    window.addEventListener('resize', sync);
+    const nav = navRef.current;
+    nav?.addEventListener('scroll', sync, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', sync);
+      window.removeEventListener('resize', sync);
+      nav?.removeEventListener('scroll', sync);
+    };
+  }, [record, sectionIds.join('|')]);
+
   if (!record) return <main className="page"><p>Opening entry…</p></main>;
   const entry = record.eln;
   const signed = record.status === 'signed';
@@ -62,43 +95,88 @@ export function EntryView({ id }: { id: string }) {
     results: texts(record, 'results'),
     conclusion: texts(record, 'conclusion'),
   };
+  const recordedOn = entry?.recordedOn || record.createdAt.slice(0, 10);
+  const authorName = record.signedBy || '';
+  const detailFields = entryDetailFields({
+    entryId: entry?.entryId || '',
+    project,
+    title: record.title,
+    date: recordedOn,
+    author: authorName,
+    protocol: entry?.protocolReference || '',
+  });
+  const visibleSections = INDEX.filter(([target]) => target !== 'cycler' || entry?.table);
+
+  function jump(target: string) {
+    setActiveSection(target);
+    document.getElementById(target)?.scrollIntoView({ block: 'start' });
+  }
+
+  function onSectionKey(event: { key: string; preventDefault: () => void }, index: number) {
+    const key = event.key;
+    if (key !== 'ArrowRight' && key !== 'ArrowLeft' && key !== 'Home' && key !== 'End') return;
+    event.preventDefault();
+    const delta = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : key === 'Home' ? -index : visibleSections.length - 1 - index;
+    const next = (index + delta + visibleSections.length) % visibleSections.length;
+    const target = visibleSections[next]?.[0];
+    if (!target) return;
+    jump(target);
+    document.getElementById(`section-tab-${target}`)?.focus();
+  }
+
+  function openAddendum() {
+    document.getElementById('addendum')?.scrollIntoView({ block: 'start' });
+    document.getElementById('addendum-text')?.focus();
+  }
 
   return (
     <main className="page entry-page" id="entry-view">
       <AutosaveNote />
-      <header className="page-head tight">
-        <button type="button" className="text-btn" onClick={() => go({ name: 'home' })}>Notebook</button>
-        <div className="title-row">
-          <h1>{record.title}</h1>
-          <span className="badge-row">
-            <span className={`badge ${record.status}`}>{signed ? 'Signed' : 'Draft'}</span>
-            {signed ? <span className="badge locked">Locked</span> : null}
-          </span>
-        </div>
-      </header>
-      <section className="meta-block" aria-label="Entry header">
-        <Meta label="Entry ID" value={entry?.entryId || 'Note'} />
-        <Meta label="Project" value={project} />
-        <Meta label="Title" value={record.title} />
-        <Meta label="Date" value={entry?.recordedOn || record.createdAt.slice(0, 10)} />
-        <Meta label="Author" value={record.signedBy || '—'} />
-        <Meta label="Protocol" value={entry?.protocolReference || '—'} />
-      </section>
-      {entry ? (
-        <nav className="section-index" aria-label="Sections">
-          {INDEX.filter(([target]) => target !== 'cycler' || entry.table).map(([target, label]) => (
-            <button key={target} type="button" onClick={() => document.getElementById(target)?.scrollIntoView({ block: 'start' })}>{label}</button>
-          ))}
-        </nav>
-      ) : null}
+      <div className="entry-sticky">
+        <header className="page-head tight">
+          <button type="button" className="text-btn" onClick={() => go({ name: 'home' })}>Notebook</button>
+          <div className="title-row">
+            <h1>{record.title}</h1>
+            <StatusBadge status={signed ? 'signed' : 'draft'} />
+          </div>
+          <p className="entry-byline">{entryByline(recordedOn, authorName)}</p>
+          <details className="entry-details">
+            <summary>Details</summary>
+            <section className="meta-block" aria-label="Entry header">
+              {detailFields.map((field) => <Meta key={field.label} label={field.label} value={field.value} />)}
+            </section>
+          </details>
+        </header>
+        {entry ? (
+          <nav
+            id="section-bar"
+            ref={navRef}
+            className={`section-index${fade.start ? ' fade-start' : ''}${fade.end ? ' fade-end' : ''}`}
+            aria-label="Sections"
+          >
+            {visibleSections.map(([target, label], index) => (
+              <button
+                key={target}
+                id={`section-tab-${target}`}
+                type="button"
+                aria-current={activeSection === target ? 'true' : undefined}
+                onClick={() => jump(target)}
+                onKeyDown={(event) => onSectionKey(event, index)}
+              >{label}</button>
+            ))}
+          </nav>
+        ) : null}
+      </div>
 
       <section className="block" id="objective">
         <h2><span>1</span> Objective</h2>
+        {sections.objective.length === 0 && !hasSectionPhoto(photos, 'objective') ? <SectionGap name="Objective" onAction={openAddendum} /> : null}
         {sections.objective.map((text) => <p key={text}>{text}</p>)}
         <PhotoFigures photos={photos} section="objective" />
       </section>
       <section className="block" id="materials">
         <h2><span>2</span> Materials</h2>
+        {(entry?.materials ?? []).length === 0 && !hasSectionPhoto(photos, 'materials') ? <SectionGap name="Materials" onAction={openAddendum} /> : null}
         {(entry?.materials ?? []).map((group) => (
           <div key={group.heading}>
             <h3>{group.heading}</h3>
@@ -109,6 +187,7 @@ export function EntryView({ id }: { id: string }) {
       </section>
       <section className="block" id="procedure">
         <h2><span>3</span> Procedure</h2>
+        {(entry?.steps ?? []).length === 0 && !hasSectionPhoto(photos, 'procedure') ? <SectionGap name="Procedure" onAction={openAddendum} /> : null}
         <ol className="protocol">
           {(entry?.steps ?? []).map((step) => (
             <li key={step.id}>
@@ -137,11 +216,13 @@ export function EntryView({ id }: { id: string }) {
       ) : null}
       <section className="block" id="observations">
         <h2><span>5</span> Observations</h2>
+        {sections.observations.length === 0 && !hasSectionPhoto(photos, 'observations') ? <SectionGap name="Observations" onAction={openAddendum} /> : null}
         {sections.observations.map((text) => <p key={text}>{text}</p>)}
         <PhotoFigures photos={photos} section="observations" />
       </section>
       <section className="block" id="results">
         <h2><span>6</span> Results</h2>
+        {sections.results.length === 0 && !hasSectionPhoto(photos, 'results') && tablesFor(record, 'results').length === 0 && tablesFor(record, 'results', true).length === 0 ? <SectionGap name="Results" onAction={openAddendum} /> : null}
         {sections.results.map((text) => <p key={text}>{text}</p>)}
         <PhotoFigures photos={photos} section="results" />
         {tablesFor(record, 'results').map((table) => <SpokenTableView key={table.id} record={record} table={table} editable={false} />)}
@@ -149,6 +230,7 @@ export function EntryView({ id }: { id: string }) {
       </section>
       <section className="block" id="conclusion">
         <h2><span>7</span> Conclusion</h2>
+        {sections.conclusion.length === 0 && !hasSectionPhoto(photos, 'conclusion') ? <SectionGap name="Conclusion" onAction={openAddendum} /> : null}
         {sections.conclusion.map((text) => <p key={text}>{text}</p>)}
         <PhotoFigures photos={photos} section="conclusion" />
       </section>
@@ -161,18 +243,33 @@ export function EntryView({ id }: { id: string }) {
 
       <section className="block" id="attachments">
         <h2>Attachments</h2>
-        {(record.attachments ?? []).length === 0 ? <p className="meta">No files attached.</p> : null}
-        {(record.attachments ?? []).map((file) => (
-          <p key={file.id} className="meta">{file.name} · {formatBytes(file.size)} · {file.section ?? 'entry'} · {file.sha256.slice(0, 12)}{file.addendum ? ' · addendum' : ''}</p>
-        ))}
-        <label className="btn quiet file">Attach file
-          <input id="entry-attachment" type="file" onChange={(event) => { void saveFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
-        </label>
+        {(record.attachments ?? []).length === 0 ? (
+          <div className="empty-state">
+            <p>{EMPTY_FILES.message}</p>
+            <label className="btn primary file">{EMPTY_FILES.action}
+              <input id="entry-attachment" type="file" onChange={(event) => { void saveFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+            </label>
+          </div>
+        ) : (
+          <>
+            {(record.attachments ?? []).map((file) => (
+              <p key={file.id} className="meta">{file.name} · {formatBytes(file.size)} · {file.section ?? 'entry'} · {file.sha256.slice(0, 12)}{file.addendum ? ' · addendum' : ''}</p>
+            ))}
+            <label className="btn quiet file">Attach a file
+              <input id="entry-attachment" type="file" onChange={(event) => { void saveFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+            </label>
+          </>
+        )}
       </section>
       {signed ? (
         <section className="sign-sheet" id="addendum">
           <h2>Addenda</h2>
-          {(record.addenda ?? []).length === 0 ? <p className="meta">No addenda. The signed entry is unchanged.</p> : null}
+          {(record.addenda ?? []).length === 0 ? (
+            <div className="empty-state">
+              <p>{EMPTY_ADDENDA.message}</p>
+              <button type="button" className="btn primary" onClick={() => document.getElementById('addendum-text')?.focus()}>{EMPTY_ADDENDA.action}</button>
+            </div>
+          ) : null}
           {(record.addenda ?? []).map((item, index) => (
             <article key={item.id}>
               <p className="meta">Addendum {index + 1} · {item.author} · {formatStamp(item.signedAt, item.timeZone)}</p>
@@ -210,7 +307,7 @@ export function EntryView({ id }: { id: string }) {
       ) : null}
       {signed ? (
         <div className="signed-export" id="entry-actions">
-          <p className="meta">Signed by {record.signedBy}. Locked.</p>
+          <p className="meta">Signed by {record.signedBy}.</p>
           <button type="button" id="entry-bench" className="btn quiet" onClick={() => setBench(true)}>Bench mode</button>
           <button type="button" className="btn primary" onClick={() => go({ name: 'export', id: record.id })}>Export</button>
         </div>
@@ -276,6 +373,20 @@ export function EntryView({ id }: { id: string }) {
 
 function Meta({ label, value }: { label: string; value: string }) {
   return <p className="meta-row"><span>{label}</span><b>{value}</b></p>;
+}
+
+function SectionGap({ name, onAction }: { name: string; onAction: () => void }) {
+  const copy = emptySection(name, true);
+  return (
+    <div className="empty-state">
+      <p>{copy.message}</p>
+      <button type="button" className="btn primary" onClick={onAction}>{copy.action}</button>
+    </div>
+  );
+}
+
+function hasSectionPhoto(list: ShownPhoto[], section: ElnSectionId): boolean {
+  return list.some((photo) => photo.section === section && !photo.addendum);
 }
 
 function texts(record: SessionRecord, section: 'objective' | 'observations' | 'results' | 'conclusion'): string[] {

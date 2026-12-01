@@ -32,3 +32,9 @@ export const DEFAULT_SPEECH_MODEL = SPEECH_MODELS[0];
 export function speechModelById(id: string | null | undefined): SpeechModelChoice {
   return SPEECH_MODELS.find((model) => model.id === id) ?? DEFAULT_SPEECH_MODEL;
 }
+
+/** Plain option label. Technical notes stay behind Learn more. */
+export function speechModelOption(model: SpeechModelChoice): string {
+  if (model.id === 'base') return `More accurate (Base, ${model.sizeLabel})`;
+  return `Faster (Tiny, ${model.sizeLabel})`;
+}

@@ -7,7 +7,7 @@ There are two clients on the same notebook core:
 - **iPhone, no Mac and no Apple Developer account:** the web app in `web/`. Install it from Safari to the home screen. It is a PWA hosted on GitHub Pages.
 - **Android, or iOS with a Mac:** the Expo development build in the repository root.
 
-Notes, audio, and photos stay on the device. There is no analytics. The web app’s only third-party request is the speech-model download, and it runs only after you tap **Download tiny English model**. The native app’s only network call is its own model download.
+Notes, audio, and photos stay on the device. There is no analytics. The web app’s only third-party request is the speech-model download, and it runs only after you tap **Download** next to Faster (Tiny, 43 MB). The native app’s only network call is its own model download.
 
 ## Install on an iPhone
 
@@ -26,7 +26,7 @@ On the iPhone:
 1. Open the site in Safari (not Chrome).
 2. Tap **Share → Add to Home Screen**.
 3. Open **Core Capture** from the home screen. The first visit needs a network connection so Safari can load the app. After that, the service worker keeps it available offline.
-4. Open **Speech model** and tap **Download tiny English model** once, on Wi-Fi. That downloads `Xenova/whisper-tiny.en` (q8) into the browser cache. Later transcription does not use the network. If the cache is missing, transcription refuses to fetch it again until you tap the button.
+4. Open **Settings → Speech** and tap **Download** next to Faster (Tiny, 43 MB) once, on Wi-Fi. That downloads `Xenova/whisper-tiny.en` (q8) into the browser cache. Later transcription does not use the network. If the cache is missing, transcription refuses to fetch it again until you tap the button.
 5. Allow the microphone when you tap the round Talk button. Allow notifications if you want a system alert when a timer ends. iOS shows notification alerts for a home-screen app; a normal Safari tab may only show the in-app banner. If the phone sleeps, the timer is caught up the next time you open the app.
 
 The English tiny model is English-only, so the app does not send a language or task flag to it. A multilingual checkpoint still receives `language: en` and `task: transcribe`. Lab terms from Settings are passed as a Whisper prompt when the on-device model accepts one, and the same terms are applied afterwards as whole-word corrections. A hands-free command is recognized only when the utterance is the command itself, optionally starting with “Voice app,” so a word inside a sentence is kept as a note.
@@ -37,7 +37,7 @@ The service worker checks for a new version when you open the app on Wi-Fi, then
 
 1. Connect to Wi-Fi.
 2. Swipe Core Capture away in the app switcher so it is fully closed.
-3. Open the home-screen icon and leave it in the foreground for a few seconds. The footer should read `0.11.0`.
+3. Open the home-screen icon and leave it in the foreground for a few seconds. The footer should read `0.12.0`.
 4. If it still shows the old screen, close it again and open it once more.
 5. If that still fails, open https://amare9753.github.io/Voice-App/ in Safari, pull down to refresh, then reopen the home-screen icon. Removing and re-adding the icon does not erase the notebook, as long as you do not clear Safari website data for that site.
 

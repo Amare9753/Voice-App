@@ -61,22 +61,22 @@ button, input, textarea { font: inherit; color: inherit; }
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
-h1 { margin: 0; font-size: 34px; line-height: 1.05; letter-spacing: -0.03em; font-weight: 720; }
-h2 { margin: 10px 0 0; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+h1 { margin: 0; font-size: var(--heading-1, 1.7em); line-height: 1.15; letter-spacing: -0.03em; font-weight: 680; }
+h2 { margin: var(--space-4, 16px) 0 0; font-size: var(--heading-2, 1.15em); letter-spacing: -0.02em; text-transform: none; color: var(--ink); font-weight: 680; }
 .lead { margin: 0; font-size: 17px; color: var(--ink); }
 .meta { margin: 0; color: var(--muted); font-size: 14px; }
 .version { margin-top: auto; color: var(--muted); font-size: 12px; letter-spacing: 0.04em; }
 
 button, .button {
-  min-height: 64px;
+  min-height: var(--control-lg, 48px);
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--radius-md, 12px);
   padding: 12px 16px;
   background: var(--accent);
-  color: white;
-  font-size: 17px;
+  color: var(--on-accent, #fff);
+  font-size: 1em;
   font-weight: 680;
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
   text-align: center;
   cursor: pointer;
 }
@@ -121,12 +121,12 @@ button:active:not(:disabled) { transform: translateY(1px); }
   border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
-.card { padding: 14px; display: flex; flex-direction: column; gap: 10px; text-align: left; }
+.card { padding: var(--space-4, 16px); display: flex; flex-direction: column; gap: var(--space-3, 12px); text-align: left; border-radius: var(--radius-md, 12px); }
 button.card { width: 100%; align-items: flex-start; color: var(--ink); }
 button.card strong { font-size: 18px; }
 .banner { padding: 12px 14px; border-radius: 14px; font-weight: 650; font-size: 15px; }
 .banner.info { background: var(--accent-soft); color: var(--accent); }
-.banner.warn { background: #fde8e8; color: var(--danger); }
+.banner.warn { background: var(--warn-bg, #fde8e8); color: var(--warn-ink, var(--danger)); }
 .banner.low, .card.low { background: var(--low); border-color: #ead9a4; color: var(--low-ink); }
 
 label.file { display: flex; align-items: center; justify-content: center; }
