@@ -14,7 +14,7 @@ export async function shareSession(
   document: ExportDocument,
   includeAudio: boolean,
 ): Promise<void> {
-  const bytes = await renderFormat(record, format, document, includeAudio);
+  const bytes = await renderFormat(db, record, format, document, includeAudio);
   const filename = exportFileName(record.title, format, document);
   if (document !== 'audit' || !includeAudio) {
     await shareOrDownload(filename, bytes, exportMimeType(format));
@@ -40,7 +40,7 @@ export async function shareSession(
   await shareOrDownload(`${fileSlug(record.title)}-with-audio.zip`, zip, 'application/zip');
 }
 
-async function renderFormat(record: SessionRecord, format: ExportFormat, document: ExportDocument, includeAudio: boolean): Promise<Uint8Array> {
+async function renderFormat(db: NotebookDb, record: SessionRecord, format: ExportFormat, document: ExportDocument, includeAudio: boolean): Promise<Uint8Array> {
   const options = { includeAudio };
   if (document === 'audit') {
     if (format === 'pdf') return renderAuditPdf(record, options);
@@ -49,9 +49,10 @@ async function renderFormat(record: SessionRecord, format: ExportFormat, documen
     return new TextEncoder().encode(text);
   }
   if (document === 'entry') {
-    if (format === 'pdf') return renderElnEntryPdf(record);
-    if (format === 'docx') return renderElnEntryDocx(record);
-    const text = format === 'markdown' ? renderElnEntryMarkdown(record) : renderElnEntryJson(record);
+    const images = await entryImages(db, record);
+    if (format === 'pdf') return renderElnEntryPdf(record, images);
+    if (format === 'docx') return renderElnEntryDocx(record, images);
+    const text = format === 'markdown' ? renderElnEntryMarkdown(record, images) : renderElnEntryJson(record, images);
     return new TextEncoder().encode(text);
   }
   if (document === 'protocol') {
@@ -64,6 +65,16 @@ async function renderFormat(record: SessionRecord, format: ExportFormat, documen
   if (format === 'docx') return renderDocx(record, options);
   const text = format === 'markdown' ? renderMarkdown(record, options) : renderElnJson(record, options);
   return new TextEncoder().encode(text);
+}
+
+async function entryImages(db: NotebookDb, record: SessionRecord): Promise<Map<string, Uint8Array>> {
+  const images = new Map<string, Uint8Array>();
+  for (const photo of record.photos) {
+    const id = photoIdFromUri(photo.uri) ?? photo.id;
+    const bytes = await db.getBlob('photo', id);
+    if (bytes) images.set(photo.id, bytes);
+  }
+  return images;
 }
 
 async function shareOrDownload(name: string, bytes: Uint8Array, mime: string): Promise<void> {

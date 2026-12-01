@@ -3,8 +3,9 @@ import { createId } from '@core/domain/ids';
 import { entryProject } from '@core/domain/notebookList';
 import { addAddendum } from '@core/domain/session';
 import { formatStamp } from '@core/domain/integrity';
-import type { SessionRecord } from '@core/domain/types';
+import type { ElnSectionId, SessionRecord } from '@core/domain/types';
 import { useNotebook } from '../notebook';
+import { attachPhoto, PhotoFigures, useEntryPhotos } from '../photos';
 import { go } from '../route';
 
 const INDEX = [
@@ -23,6 +24,11 @@ export function EntryView({ id }: { id: string }) {
   const [addendum, setAddendum] = useState('');
   const [author, setAuthor] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const [caption, setCaption] = useState('');
+  const [photoSection, setPhotoSection] = useState<ElnSectionId>('results');
+  const [bench, setBench] = useState(false);
+  const [stepIndex, setStepIndex] = useState(0);
+  const photos = useEntryPhotos(db, record);
 
   useEffect(() => {
     let active = true;
@@ -83,6 +89,7 @@ export function EntryView({ id }: { id: string }) {
       <section className="block" id="objective">
         <h2><span>1</span> Objective</h2>
         {sections.objective.map((text) => <p key={text}>{text}</p>)}
+        <PhotoFigures photos={photos} section="objective" />
       </section>
       <section className="block" id="materials">
         <h2><span>2</span> Materials</h2>
@@ -92,6 +99,7 @@ export function EntryView({ id }: { id: string }) {
             <ul>{group.items.map((item) => <li key={item}>{item}</li>)}</ul>
           </div>
         ))}
+        <PhotoFigures photos={photos} section="materials" />
       </section>
       <section className="block" id="procedure">
         <h2><span>3</span> Procedure</h2>
@@ -105,6 +113,7 @@ export function EntryView({ id }: { id: string }) {
             </li>
           ))}
         </ol>
+        <PhotoFigures photos={photos} section="procedure" />
       </section>
       {entry?.table ? (
         <section className="block" id="cycler">
@@ -123,14 +132,17 @@ export function EntryView({ id }: { id: string }) {
       <section className="block" id="observations">
         <h2><span>5</span> Observations</h2>
         {sections.observations.map((text) => <p key={text}>{text}</p>)}
+        <PhotoFigures photos={photos} section="observations" />
       </section>
       <section className="block" id="results">
         <h2><span>6</span> Results</h2>
         {sections.results.map((text) => <p key={text}>{text}</p>)}
+        <PhotoFigures photos={photos} section="results" />
       </section>
       <section className="block" id="conclusion">
         <h2><span>7</span> Conclusion</h2>
         {sections.conclusion.map((text) => <p key={text}>{text}</p>)}
+        <PhotoFigures photos={photos} section="conclusion" />
       </section>
       {!entry && record.utterances.length > 0 ? (
         <section className="block">
@@ -149,6 +161,23 @@ export function EntryView({ id }: { id: string }) {
               <p>{item.text}</p>
             </article>
           ))}
+          <PhotoFigures photos={photos} addendum />
+          <label className="field"><span>Photo caption</span>
+            <input id="addendum-caption" type="text" value={caption} placeholder="Optional caption" onChange={(event) => setCaption(event.target.value)} />
+          </label>
+          <label className="field"><span>Section</span>
+            <select id="addendum-photo-section" value={photoSection} onChange={(event) => setPhotoSection(event.target.value as ElnSectionId)}>
+              <option value="results">Results</option>
+              <option value="observations">Observations</option>
+              <option value="procedure">Procedure</option>
+              <option value="materials">Materials</option>
+              <option value="objective">Objective</option>
+              <option value="conclusion">Conclusion</option>
+            </select>
+          </label>
+          <label className="btn quiet file">Add photo to addendum
+            <input id="addendum-photo" type="file" accept="image/*" onChange={(event) => { void savePhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+          </label>
           <label>
             Addendum
             <textarea id="addendum-text" value={addendum} onChange={(event) => setAddendum(event.target.value)} placeholder="What changed after signing" />
@@ -164,11 +193,41 @@ export function EntryView({ id }: { id: string }) {
       {signed ? (
         <div className="signed-export" id="entry-actions">
           <p className="meta">Signed by {record.signedBy}. Locked.</p>
+          <button type="button" id="entry-bench" className="btn quiet" onClick={() => setBench(true)}>Bench mode</button>
           <button type="button" className="btn primary" onClick={() => go({ name: 'export', id: record.id })}>Export</button>
         </div>
       ) : null}
+      {bench ? (
+        <section className="bench-screen" id="bench-mode">
+          <p className="eyebrow">Bench mode · signed entry</p>
+          <p className="bench-progress">{(entry?.steps.length ?? 0) ? `${stepIndex + 1} of ${entry?.steps.length}` : 'No steps'}</p>
+          <h2>{entry?.steps[stepIndex]?.text || 'This entry has no protocol steps.'}</h2>
+          <div className="row bench-actions">
+            <button type="button" className="btn quiet" onClick={() => setStepIndex((index) => Math.max(0, index - 1))}>Previous</button>
+            <button type="button" className="btn primary" onClick={() => {
+              const total = entry?.steps.length ?? 0;
+              if (stepIndex >= total - 1) setBench(false);
+              else setStepIndex((index) => index + 1);
+            }}>Done</button>
+          </div>
+          <button type="button" className="text-btn" onClick={() => setBench(false)}>Leave bench mode</button>
+        </section>
+      ) : null}
     </main>
   );
+
+  async function savePhoto(file: File | undefined) {
+    if (!record || !file) return;
+    try {
+      const next = await attachPhoto(db, record, file, photoSection, caption);
+      await db.saveSession(next);
+      setRecord(next);
+      setCaption('');
+      setMessage('Photo signed into an addendum. The original fingerprint is unchanged.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not add the photo.');
+    }
+  }
 
   async function saveAddendum() {
     if (!record) return;

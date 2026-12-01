@@ -78,6 +78,9 @@ export interface Photo {
   ocrEngine: string | null;
   suggestions: OcrSuggestion[];
   order: number;
+  section?: ElnSectionId | null;
+  contentHash?: string | null;
+  addendum?: boolean;
 }
 
 export type TimerStatus = 'running' | 'completed' | 'cancelled';
@@ -97,7 +100,7 @@ export interface TimerEvent {
   notificationId: string | null;
 }
 
-export type CommandKind = 'set-section' | 'start-timer' | 'stop-timer' | 'cancel-timer' | 'take-photo';
+export type CommandKind = 'set-section' | 'start-timer' | 'stop-timer' | 'cancel-timer' | 'take-photo' | 'next-step' | 'previous-step' | 'pause' | 'resume' | 'stop-recording' | 'go-section';
 
 export interface CommandLog {
   id: string;
@@ -213,6 +216,7 @@ export interface ElnBlock {
   section: ElnSectionId | 'unmatched';
   text: string;
   rawText: string;
+  corrections?: Array<{ heard: string; written: string }>;
   utteranceId: string;
   startedAt: string;
   endedAt: string;
@@ -225,6 +229,7 @@ export interface ElnDeviation {
   parsedStepNumber: string | null;
   text: string;
   rawText: string;
+  corrections?: Array<{ heard: string; written: string }>;
   startedAt: string;
   endedAt: string;
   status: 'matched' | 'unmatched' | 'reassigned';

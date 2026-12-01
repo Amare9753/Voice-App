@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { sealSignedEntry } from '@core/domain/integrity';
 import { signOff, signOffBlockers } from '@core/domain/session';
 import { ENTRY_MEANING_STATEMENT } from '@core/domain/types';
-import type { SessionRecord } from '@core/domain/types';
+import type { ElnSectionId, SessionRecord } from '@core/domain/types';
 import { useNotebook } from '../notebook';
+import { attachPhoto, PhotoFigures, useEntryPhotos } from '../photos';
 import { go } from '../route';
 import { ElnPanel } from './ElnPanel';
 
@@ -12,6 +13,9 @@ export function GuidedReview({ id }: { id: string }) {
   const [record, setRecord] = useState<SessionRecord | null>(null);
   const [name, setName] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const [caption, setCaption] = useState('');
+  const [section, setSection] = useState<ElnSectionId>('results');
+  const photos = useEntryPhotos(db, record);
 
   useEffect(() => {
     let active = true;
@@ -24,6 +28,7 @@ export function GuidedReview({ id }: { id: string }) {
         return;
       }
       setRecord(loaded);
+      setSection(loaded.eln?.openSection ?? 'results');
       setName(loaded.signedBy || saved || '');
     })();
     return () => {
@@ -34,6 +39,14 @@ export function GuidedReview({ id }: { id: string }) {
   async function commit(next: SessionRecord) {
     setRecord(next);
     await db.saveSession(next);
+  }
+
+  async function onPhoto(file: File | undefined) {
+    if (!record || !file) return;
+    const next = await attachPhoto(db, record, file, section, caption);
+    await commit(next);
+    setCaption('');
+    setMessage('Photo attached.');
   }
 
   async function sign() {
@@ -64,6 +77,26 @@ export function GuidedReview({ id }: { id: string }) {
         <p className="subhead">{record.eln?.entryId ? `${record.eln.entryId} · ` : ''}{record.title}</p>
       </header>
       <ElnPanel record={record} commit={commit} setRecord={setRecord} signed={false} busy={false} onExport={() => undefined} embedded />
+      <PhotoFigures photos={photos} />
+      <section className="sign-sheet" id="review-photos">
+        <h2>Photo</h2>
+        <label className="field"><span>Section</span>
+          <select id="review-photo-section" value={section} onChange={(event) => setSection(event.target.value as ElnSectionId)}>
+            <option value="results">Results</option>
+            <option value="observations">Observations</option>
+            <option value="procedure">Procedure</option>
+            <option value="materials">Materials</option>
+            <option value="objective">Objective</option>
+            <option value="conclusion">Conclusion</option>
+          </select>
+        </label>
+        <label className="field"><span>Caption</span>
+          <input id="review-caption" type="text" value={caption} placeholder="Optional caption" onChange={(event) => setCaption(event.target.value)} />
+        </label>
+        <label className="btn quiet file">Camera or library
+          <input id="review-photo" type="file" accept="image/*" onChange={(event) => { void onPhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+        </label>
+      </section>
       <section className="sign-sheet" id="sign-entry">
         <h2>Sign-off</h2>
         <label>

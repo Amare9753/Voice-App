@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { builtinPcrTemplate, PCR_TEMPLATE_ID } from '@core/domain/pcrTemplate';
-import { vocabularyFromSeed } from '@core/domain/vocabulary';
+import { ensureLabDefaults, vocabularyFromSeed } from '@core/domain/vocabulary';
 import { NotebookDb } from '@core/storage/idb';
 
 const NotebookContext = createContext<NotebookDb | null>(null);
@@ -18,7 +18,12 @@ export function NotebookProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const notebook = new NotebookDb();
     void notebook.open()
-      .then(() => notebook.seedVocabulary(vocabularyFromSeed()))
+      .then(async () => {
+        if ((await notebook.getSetting('vocabulary-initialized')) === '1') return;
+        const existing = await notebook.listVocabulary();
+        await notebook.saveVocabulary(ensureLabDefaults(existing.length > 0 ? existing : vocabularyFromSeed()));
+        await notebook.setSetting('vocabulary-initialized', '1');
+      })
       .then(async () => {
         const templates = await notebook.listTemplates();
         if (!templates.some((template) => template.id === PCR_TEMPLATE_ID)) {

@@ -1,5 +1,5 @@
 import fontkit from '@pdf-lib/fontkit';
-import { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from 'docx';
+import { Document, HeadingLevel, ImageRun, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from 'docx';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { adjustmentLabel, calendarDate, capitalizeFirstLetter } from '../domain/eln';
 import { canonicalEntryJson, formatStamp, shortFingerprint } from '../domain/integrity';
@@ -69,7 +69,7 @@ export function elnEntryView(record: SessionRecord): ElnEntryView {
   };
 }
 
-export function renderElnEntryMarkdown(record: SessionRecord): string {
+export function renderElnEntryMarkdown(record: SessionRecord, images: ReadonlyMap<string, Uint8Array> = new Map()): string {
   const view = elnEntryView(record);
   const lines = [
     `# ${view.title}`,
@@ -82,18 +82,21 @@ export function renderElnEntryMarkdown(record: SessionRecord): string {
     '',
   ];
   if (view.preamble) lines.push(view.preamble, '');
-  lines.push('## 1. Objective', '', ...paragraphs(view.objective));
+  const figures = { n: 0 };
+  lines.push('## 1. Objective', '', ...paragraphs(view.objective), ...figureLines(record, 'objective', images, figures));
   lines.push('## 2. Materials', '');
   for (const group of view.materials) {
     lines.push(`### ${group.heading}`, '');
     for (const item of group.items) lines.push(`• ${item}`);
     lines.push('');
   }
+  lines.push(...figureLines(record, 'materials', images, figures));
   lines.push('## 3. Procedure', '');
   for (const step of view.steps) {
     lines.push(`${step.number}. ${step.text}`, '');
     for (const note of step.adjustments) lines.push(`> ${note}`, '');
   }
+  lines.push(...figureLines(record, 'procedure', images, figures));
   if (view.table) {
     lines.push(`## 4. ${view.table.title}`, '');
     lines.push(`| ${view.table.headers.join(' | ')} |`);
@@ -103,9 +106,9 @@ export function renderElnEntryMarkdown(record: SessionRecord): string {
     for (const note of view.footnotes) lines.push(note);
     lines.push('');
   }
-  lines.push('## 5. Observations', '', ...paragraphs(view.observations));
-  lines.push('## 6. Results', '', ...paragraphs(view.results));
-  lines.push('## 7. Conclusion', '', ...paragraphs(view.conclusion));
+  lines.push('## 5. Observations', '', ...paragraphs(view.observations), ...figureLines(record, 'observations', images, figures));
+  lines.push('## 6. Results', '', ...paragraphs(view.results), ...figureLines(record, 'results', images, figures));
+  lines.push('## 7. Conclusion', '', ...paragraphs(view.conclusion), ...figureLines(record, 'conclusion', images, figures));
   lines.push(
     '## Sign-off',
     '',
@@ -123,10 +126,14 @@ export function renderElnEntryMarkdown(record: SessionRecord): string {
     'Recorded in Voice-App',
     '',
   );
+  for (const [index, addendum] of view.addenda.entries()) {
+    lines.push(`## Addendum ${index + 1}`, '', `${addendum.author} · ${formatStamp(addendum.signedAt, addendum.timeZone)}`, addendum.text, addendum.statement, '');
+  }
+  lines.push(...figureLines(record, 'addendum', images, figures));
   return lines.join('\n');
 }
 
-export function renderElnEntryJson(record: SessionRecord): string {
+export function renderElnEntryJson(record: SessionRecord, images: ReadonlyMap<string, Uint8Array> = new Map()): string {
   const view = elnEntryView(record);
   return `${JSON.stringify({
     schema: 'core-capture.eln-entry.v1',
@@ -134,11 +141,24 @@ export function renderElnEntryJson(record: SessionRecord): string {
     generator: 'Voice-App',
     contentHash: view.fingerprint,
     canonical: JSON.parse(canonicalEntryJson(record)) as unknown,
+    photos: record.photos.map((photo) => {
+      const bytes = images.get(photo.id);
+      return {
+        id: photo.id,
+        section: photo.section ?? null,
+        caption: photo.caption,
+        contentHash: photo.contentHash ?? null,
+        addendum: Boolean(photo.addendum),
+        capturedAt: photo.capturedAt,
+        mediaType: bytes && bytes[0] === 0x89 ? 'image/png' : 'image/jpeg',
+        base64: bytes ? bytesToBase64(bytes) : null,
+      };
+    }),
     entry: view,
   }, null, 2)}\n`;
 }
 
-export async function renderElnEntryDocx(record: SessionRecord): Promise<Uint8Array> {
+export async function renderElnEntryDocx(record: SessionRecord, images: ReadonlyMap<string, Uint8Array> = new Map()): Promise<Uint8Array> {
   const view = elnEntryView(record);
   const children: Array<Paragraph | Table> = [
     new Paragraph({ text: view.title, heading: HeadingLevel.TITLE }),
@@ -177,6 +197,7 @@ export async function renderElnEntryDocx(record: SessionRecord): Promise<Uint8Ar
   for (const text of view.results) children.push(new Paragraph({ text }));
   children.push(new Paragraph({ text: '7. Conclusion', heading: HeadingLevel.HEADING_1 }));
   for (const text of view.conclusion) children.push(new Paragraph({ text }));
+  children.push(...figureParagraphs(record, images, false));
   children.push(
     new Paragraph({ text: 'Sign-off', heading: HeadingLevel.HEADING_1 }),
     new Paragraph({ text: `Performed by: ${view.author}` }),
@@ -187,11 +208,18 @@ export async function renderElnEntryDocx(record: SessionRecord): Promise<Uint8Ar
     new Paragraph({ text: 'Witnessed by: ____________________  Date: ____________________' }),
     new Paragraph({ text: 'Recorded in Voice-App' }),
   );
+  view.addenda.forEach((addendum, index) => {
+    children.push(new Paragraph({ text: `Addendum ${index + 1}`, heading: HeadingLevel.HEADING_1 }));
+    children.push(new Paragraph({ text: `${addendum.author} · ${formatStamp(addendum.signedAt, addendum.timeZone)}` }));
+    children.push(new Paragraph({ text: addendum.text }));
+    children.push(new Paragraph({ text: addendum.statement }));
+  });
+  children.push(...figureParagraphs(record, images, true));
   const buffer = await Packer.toBuffer(new Document({ sections: [{ children }] }));
   return new Uint8Array(buffer);
 }
 
-export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Array> {
+export async function renderElnEntryPdf(record: SessionRecord, images: ReadonlyMap<string, Uint8Array> = new Map()): Promise<Uint8Array> {
   const view = elnEntryView(record);
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
@@ -315,6 +343,8 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
   for (const text of view.results) draw(text, 11, font);
   section('7. Conclusion');
   for (const text of view.conclusion) draw(text, 11, font);
+  let figureNumber = 0;
+  await drawFigures(false);
   section('Sign-off');
   draw(`Performed by: ${view.author}`, 11, font, ink, 1);
   draw(`Created: ${view.createdStamp}`, 11, font, ink, 1);
@@ -328,6 +358,7 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
     draw(addendum.text, 11, font, ink, 1);
     draw(addendum.statement, 10, italic, grey, 2);
   }
+  await drawFigures(true);
   page = doc.addPage([pageWidth, pageHeight]);
   pages.push(page);
   y = contentTop(pages.length - 1);
@@ -345,6 +376,30 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
 
   const total = pages.length;
   pages.forEach((item, index) => stamp(item, index, total));
+
+  async function drawFigures(addendum: boolean) {
+    const photos = record.photos.filter((photo) => Boolean(photo.addendum) === addendum);
+    if (photos.length === 0) return;
+    section(addendum ? 'Addendum figures' : 'Figures');
+    for (const photo of photos) {
+      figureNumber += 1;
+      const bytes = images.get(photo.id);
+      const caption = `Figure ${figureNumber}. ${photo.caption || 'Untitled photo'}`;
+      if (!bytes) {
+        draw(caption, 11, italic, ink, 4);
+        continue;
+      }
+      const embedded = bytes[0] === 0x89 ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+      const maxWidth = contentWidth();
+      const scale = Math.min(1, maxWidth / embedded.width);
+      const width = embedded.width * scale;
+      const height = embedded.height * scale;
+      ensure(height + 28);
+      page.drawImage(embedded, { x: margin, y: y - height, width, height });
+      y -= height + 4;
+      draw(caption, 11, italic, ink, 6);
+    }
+  }
 
   function drawTable(table: ProtocolTable) {
     const widths = [0.36, 0.22, 0.24, 0.18].map((share) => contentWidth() * share);
@@ -459,6 +514,91 @@ function compareStep(a: string | null, b: string | null): number {
     if (diff) return diff;
   }
   return 0;
+}
+
+function figureLines(
+  record: SessionRecord,
+  section: string,
+  images: ReadonlyMap<string, Uint8Array>,
+  counter: { n: number },
+): string[] {
+  const photos = record.photos.filter((photo) => {
+    if (section === 'addendum') return Boolean(photo.addendum);
+    return !photo.addendum && (photo.section ?? 'results') === section;
+  });
+  return photos.flatMap((photo) => {
+    counter.n += 1;
+    return figureBlock(photo, counter.n, images.get(photo.id));
+  });
+}
+
+function figureBlock(photo: { caption: string }, figure: number, bytes: Uint8Array | undefined): string[] {
+  const caption = `Figure ${figure}. ${photo.caption || 'Untitled photo'}`;
+  if (!bytes) return [caption, ''];
+  const mime = bytes[0] === 0x89 ? 'image/png' : 'image/jpeg';
+  return [`![${caption}](data:${mime};base64,${bytesToBase64(bytes)})`, '', caption, ''];
+}
+
+function figureParagraphs(record: SessionRecord, images: ReadonlyMap<string, Uint8Array>, addendum: boolean): Paragraph[] {
+  const photos = record.photos.filter((photo) => Boolean(photo.addendum) === addendum);
+  if (photos.length === 0) return [];
+  const paragraphs: Paragraph[] = [new Paragraph({ text: addendum ? 'Addendum figures' : 'Figures', heading: HeadingLevel.HEADING_1 })];
+  let figure = record.photos.filter((photo) => !photo.addendum).length;
+  photos.forEach((photo, index) => {
+    const number = addendum ? figure + index + 1 : index + 1;
+    const bytes = images.get(photo.id);
+    const caption = `Figure ${number}. ${photo.caption || 'Untitled photo'}`;
+    if (bytes) {
+      const fitted = fitImage(bytes);
+      paragraphs.push(new Paragraph({
+        children: [new ImageRun({ type: fitted.type, data: bytes, transformation: { width: fitted.width, height: fitted.height }, altText: { description: caption, name: caption } })],
+      }));
+    }
+    paragraphs.push(new Paragraph({ children: [new TextRun({ text: caption, italics: true })] }));
+  });
+  return paragraphs;
+}
+
+function fitImage(bytes: Uint8Array): { type: 'png' | 'jpg'; width: number; height: number } {
+  const type = bytes[0] === 0x89 ? 'png' : 'jpg';
+  const size = imageSize(bytes);
+  const width = Math.max(1, Math.min(480, size.width));
+  const height = Math.max(1, Math.round(size.height * (width / Math.max(1, size.width))));
+  return { type, width, height };
+}
+
+function imageSize(bytes: Uint8Array): { width: number; height: number } {
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes.length >= 24) {
+    return { width: readUint32(bytes, 16), height: readUint32(bytes, 20) };
+  }
+  let offset = 2;
+  while (offset + 8 < bytes.length) {
+    if (bytes[offset] !== 0xff) break;
+    const marker = bytes[offset + 1];
+    if (marker === 0xd8 || marker === 0xd9) {
+      offset += 2;
+      continue;
+    }
+    const length = (bytes[offset + 2] << 8) | bytes[offset + 3];
+    if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
+      return { width: (bytes[offset + 7] << 8) | bytes[offset + 8], height: (bytes[offset + 5] << 8) | bytes[offset + 6] };
+    }
+    offset += 2 + length;
+  }
+  return { width: 480, height: 360 };
+}
+
+function readUint32(bytes: Uint8Array, offset: number): number {
+  return ((bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
 }
 
 function paragraphs(lines: string[]): string[] {

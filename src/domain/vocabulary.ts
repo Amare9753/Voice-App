@@ -12,7 +12,7 @@ export const DEFAULT_VOCABULARY: VocabularySeed[] = [
   { spoken: 'edta', canonical: 'EDTA', kind: 'chemical' },
   { spoken: 'pbs', canonical: 'PBS', kind: 'term' },
   { spoken: 'sds page', canonical: 'SDS-PAGE', kind: 'term' },
-  { spoken: 'taq', canonical: 'Taq polymerase', kind: 'term' },
+  { spoken: 'taq', canonical: 'Taq', kind: 'term' },
   { spoken: 'taq polymerase', canonical: 'Taq polymerase', kind: 'term' },
   { spoken: 'dnase', canonical: 'DNase', kind: 'term' },
   { spoken: 'rnase', canonical: 'RNase', kind: 'term' },
@@ -35,6 +35,9 @@ export const DEFAULT_VOCABULARY: VocabularySeed[] = [
   { spoken: 'trizol', canonical: 'TRIzol', kind: 'chemical' },
   { spoken: 'neb', canonical: 'NEB', kind: 'term' },
   { spoken: 'gibco', canonical: 'Gibco', kind: 'term' },
+  { spoken: 'mgcl2', canonical: 'MgCl2', kind: 'chemical' },
+  { spoken: 'ul', canonical: 'µL', kind: 'unit' },
+  { spoken: 'microliters', canonical: 'µL', kind: 'unit' },
 ];
 
 export function vocabularyFromSeed(seed: VocabularySeed[] = DEFAULT_VOCABULARY): VocabularyEntry[] {
@@ -70,4 +73,46 @@ export function addVocabularyEntry(entries: VocabularyEntry[], entry: Vocabulary
 
 export function removeVocabularyEntry(entries: VocabularyEntry[], id: string): VocabularyEntry[] {
   return entries.filter((entry) => entry.id !== id);
+}
+
+export function ensureLabDefaults(entries: VocabularyEntry[]): VocabularyEntry[] {
+  const extras: VocabularySeed[] = [
+    { spoken: 'mgcl2', canonical: 'MgCl2', kind: 'chemical' },
+    { spoken: 'ul', canonical: 'µL', kind: 'unit' },
+    { spoken: 'microliters', canonical: 'µL', kind: 'unit' },
+    { spoken: 'taq', canonical: 'Taq', kind: 'term' },
+    { spoken: 'dntp', canonical: 'dNTP', kind: 'term' },
+  ];
+  let next = entries;
+  for (const seed of extras) {
+    if (next.some((entry) => entry.spoken.trim().toLowerCase() === seed.spoken)) continue;
+    next = addVocabularyEntry(next, {
+      id: `vocab-${seed.spoken}`,
+      spoken: seed.spoken,
+      canonical: seed.canonical,
+      kind: seed.kind,
+    });
+  }
+  return next;
+}
+
+export function applyVocabularyCorrections(
+  text: string,
+  entries: VocabularyEntry[],
+): { text: string; applied: Array<{ heard: string; written: string }> } {
+  const applied: Array<{ heard: string; written: string }> = [];
+  let next = text;
+  const ordered = [...entries].filter((entry) => entry.spoken.trim() && entry.canonical.trim())
+    .sort((a, b) => b.spoken.trim().length - a.spoken.trim().length);
+  for (const entry of ordered) {
+    const spoken = entry.spoken.trim();
+    const pattern = new RegExp(`\\b${spoken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi');
+    let used = false;
+    next = next.replace(pattern, () => {
+      if (!used) applied.push({ heard: spoken, written: entry.canonical });
+      used = true;
+      return entry.canonical;
+    });
+  }
+  return { text: next, applied };
 }

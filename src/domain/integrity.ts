@@ -13,7 +13,11 @@ export function canonicalEntryJson(record: SessionRecord): string {
 }
 
 export async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return sha256Bytes(new TextEncoder().encode(text));
+}
+
+export async function sha256Bytes(bytes: BufferSource): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
@@ -79,11 +83,31 @@ export async function verifyEntryFile(text: string): Promise<VerificationResult>
 
 function canonicalEntry(record: SessionRecord) {
   const entry = record.eln;
-  return {
+  const photos = (record.photos ?? []).filter((photo) => photo.contentHash && !photo.addendum).map((photo) => ({
+    caption: photo.caption,
+    contentHash: photo.contentHash,
+    id: photo.id,
+    section: photo.section ?? null,
+  }));
+  const payload: Record<string, unknown> = {
     author: record.signedBy ?? '',
-    blocks: (entry?.blocks ?? []).map((block) => ({ section: block.section, text: block.text })),
+    blocks: (entry?.blocks ?? []).map((block) => {
+      const row: { section: string; text: string; corrections?: Array<{ heard: string; written: string }> } = {
+        section: block.section,
+        text: block.text,
+      };
+      if (block.corrections?.length) row.corrections = block.corrections;
+      return row;
+    }),
     createdAt: record.createdAt,
-    deviations: (entry?.deviations ?? []).map((item) => ({ stepNumber: item.stepNumber, text: item.text })),
+    deviations: (entry?.deviations ?? []).map((item) => {
+      const row: { stepNumber: string | null; text: string; corrections?: Array<{ heard: string; written: string }> } = {
+        stepNumber: item.stepNumber,
+        text: item.text,
+      };
+      if (item.corrections?.length) row.corrections = item.corrections;
+      return row;
+    }),
     entryId: entry?.entryId ?? '',
     materials: entry?.materials ?? [],
     project: entry?.project ?? '',
@@ -95,6 +119,8 @@ function canonicalEntry(record: SessionRecord) {
     table: entry?.table ?? null,
     title: record.title,
   };
+  if (photos.length) payload.photos = photos;
+  return payload;
 }
 
 function readHash(parsed: Record<string, unknown>): string {

@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { createId } from '@core/domain/ids';
-import { renameSession, setSectionLock } from '@core/domain/session';
+import { INITIAL_VAD, nextVad, rmsPcm16 } from '@core/domain/vad';
+import { interpretHeard } from '@core/domain/heard';
+import { deleteUtterance, editPhotoCaption, reconcileTimers, renameSession, setSectionLock } from '@core/domain/session';
+import { floatToPcm16 } from '@core/domain/wav';
 import { defaultExperimentTitle } from './startEntry';
 import { buildAsrPrompt } from '@core/domain/vocabulary';
-import { encodeWav, floatToPcm16, resampleFloat32 } from '@core/domain/wav';
+import { encodeWav, resampleFloat32 } from '@core/domain/wav';
 import { transcribeClip } from '@core/services/capture/transcribeClip';
-import type { ElnSectionId, SectionId, SessionRecord, VocabularyEntry } from '@core/domain/types';
+import type { ElnSectionId, SectionId, SessionRecord, TimerEvent, VocabularyEntry } from '@core/domain/types';
 import { BenchRecorder } from '../audio/recorder';
 import { useNotebook } from '../notebook';
+import { attachPhoto, PhotoFigures, useEntryPhotos } from '../photos';
 import { go } from '../route';
 import { transcribeSamples } from '../speech/whisperWeb';
 
@@ -45,6 +49,22 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   const [hasContent, setHasContent] = useState(false);
   const [levels, setLevels] = useState<number[]>(() => Array(BAR_COUNT).fill(IDLE_LEVEL));
   const levelsRef = useRef<number[]>(Array(BAR_COUNT).fill(IDLE_LEVEL));
+  const vadRef = useRef(INITIAL_VAD);
+  const clipLock = useRef(false);
+  const benchRef = useRef(false);
+  const stepRef = useRef(0);
+  const [chip, setChip] = useState<string | null>(null);
+  const [bench, setBench] = useState(false);
+  const [stepIndex, setStepIndex] = useState(0);
+  const [wake, setWake] = useState<'on' | 'off' | 'unknown'>('unknown');
+  const [caption, setCaption] = useState('');
+  const [timers, setTimers] = useState<TimerEvent[]>([]);
+  const [paused, setPaused] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [protocolSteps, setProtocolSteps] = useState<Array<{ number: string; text: string }>>([]);
+  const pausedRef = useRef(false);
+  const [saved, setSaved] = useState<SessionRecord | null>(null);
+  const photos = useEntryPhotos(db, saved);
   const recordRef = useRef<SessionRecord | null>(null);
   const vocabRef = useRef<VocabularyEntry[]>([]);
   const recorderRef = useRef(new BenchRecorder());
@@ -79,11 +99,14 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       }
       if (!active) return;
       recordRef.current = next;
+      setSaved(next);
+      setProtocolSteps(next.eln?.steps.map((step) => ({ number: step.number, text: step.text })) ?? []);
       setTitle(next.title);
       setEntryId(next.eln?.entryId || 'Note');
       setTemplateName(template);
       setLines(feedLines(next));
       setHasContent(entryHasContent(next));
+      setTimers(next.timers ?? []);
       setSection(next.eln?.openSection || 'objective');
     })();
     return () => {
@@ -135,7 +158,8 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       listeningRef.current = true;
       setListening(true);
       setStatus('Recording');
-      await recorderRef.current.start((frame) => {
+      vadRef.current = INITIAL_VAD;
+      await recorderRef.current.start((frame, sampleRate) => {
         let sum = 0;
         const step = Math.max(1, Math.floor(frame.length / 48));
         let count = 0;
@@ -149,6 +173,10 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
         const next = levelsRef.current.slice(1);
         next.push(height);
         levelsRef.current = next;
+        const pcm = floatToPcm16(frame);
+        const vad = nextVad(vadRef.current, rmsPcm16(pcm), (frame.length / Math.max(1, sampleRate)) * 1000);
+        vadRef.current = vad.state;
+        if (vad.speechEnded) void consume(true);
       });
     } catch (error) {
       listeningRef.current = false;
@@ -158,45 +186,140 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   }
 
   async function finish() {
-    if (!listeningRef.current) return;
-    listeningRef.current = false;
-    setListening(false);
-    const taken = recorderRef.current.takeSamples();
-    await recorderRef.current.stop();
-    const current = recordRef.current;
-    if (!current || taken.samples.length < taken.sampleRate * 0.25) {
-      setStatus('Ready');
-      return;
-    }
-    const audio = resampleFloat32(taken.samples, taken.sampleRate, 16_000);
-    const clipId = createId();
-    await db.putBlob('audio', clipId, encodeWav(floatToPcm16(audio), 16_000));
-    const prompt = buildAsrPrompt(vocabRef.current);
-    const ready = (await db.getSetting('whisperReady')) === '1';
-    setStatus(ready ? 'Transcribing on this phone' : 'Audio saved. Download the speech model to transcribe it.');
-    const endedAt = new Date().toISOString();
-    const startedAt = new Date(Date.now() - Math.round((audio.length / 16_000) * 1000)).toISOString();
-    const result = await transcribeClip({
-      record: current,
-      wavBytes: new Uint8Array(),
-      vocabulary: vocabRef.current,
-      startedAt,
-      endedAt,
-      audioUri: `idb:audio:${clipId}`,
-      prompt,
-      ids: { next: createId },
-      engine: {
-        transcribeWav: () => {
-          if (!ready) throw new Error('Download the speech model first. The audio is saved on this phone.');
-          return transcribeSamples(audio, prompt);
+    await consume(false);
+  }
+
+  async function consume(keep: boolean) {
+    if (clipLock.current) return;
+    clipLock.current = true;
+    try {
+      const taken = recorderRef.current.takeSamples();
+      if (!keep) {
+        listeningRef.current = false;
+        setListening(false);
+        await recorderRef.current.stop();
+      }
+      const current = recordRef.current;
+      if (!current || taken.samples.length < taken.sampleRate * 0.25) {
+        if (!keep) setStatus('Ready');
+        return;
+      }
+      const audio = resampleFloat32(taken.samples, taken.sampleRate, 16_000);
+      const clipId = createId();
+      await db.putBlob('audio', clipId, encodeWav(floatToPcm16(audio), 16_000));
+      const prompt = buildAsrPrompt(vocabRef.current);
+      const ready = (await db.getSetting('whisperReady')) === '1';
+      setStatus(ready ? 'Transcribing on this phone' : 'Audio saved. Download the speech model to transcribe it.');
+      const endedAt = new Date().toISOString();
+      const startedAt = new Date(Date.now() - Math.round((audio.length / 16_000) * 1000)).toISOString();
+      const result = await transcribeClip({
+        record: current,
+        wavBytes: new Uint8Array(),
+        vocabulary: vocabRef.current,
+        startedAt,
+        endedAt,
+        audioUri: `idb:audio:${clipId}`,
+        prompt,
+        ids: { next: createId },
+        engine: {
+          transcribeWav: () => {
+            if (!ready) throw new Error('Download the speech model first. The audio is saved on this phone.');
+            return transcribeSamples(audio, prompt);
+          },
         },
-      },
-    });
-    recordRef.current = result.record;
-    await db.saveSession(result.record);
-    setLines(feedLines(result.record));
-    setHasContent(entryHasContent(result.record));
-    setStatus(result.notice ?? 'Saved on this phone');
+      });
+      await applyHeard(current, result.record, result.notice ?? '', endedAt, startedAt);
+    } finally {
+      clipLock.current = false;
+    }
+  }
+
+  async function applyHeard(before: SessionRecord, after: SessionRecord, notice: string, endedAt: string, startedAt: string) {
+    const fresh = after.utterances.filter((item) => !before.utterances.some((prior) => prior.id === item.id));
+    let next = after;
+    for (const utterance of fresh) next = deleteUtterance(next, utterance.id, endedAt);
+    let chipText: string | null = null;
+    for (const utterance of fresh) {
+      const captionOnly = document.activeElement?.id === 'photo-caption';
+      const heard = interpretHeard(next, {
+        rawText: utterance.rawText,
+        vocabulary: vocabRef.current,
+        startedAt: utterance.startedAt || startedAt,
+        endedAt: utterance.endedAt || endedAt,
+        confidence: utterance.confidence,
+        audioUri: utterance.audioUri,
+        audioStartMs: utterance.audioStartMs,
+        audioEndMs: utterance.audioEndMs,
+        createdBy: 'speech',
+      }, { next: createId }, {
+        commandsEnabled: localStorage.getItem('voice-commands') !== '0',
+        benchStep: benchRef.current ? stepNumber() : null,
+        paused: pausedRef.current,
+        captionOnly,
+      });
+      if (captionOnly && !heard.command) {
+        const text = heard.correctedText.trim();
+        if (text) {
+          setCaption(text);
+          chipText = 'Caption saved';
+          const latest = next.photos[next.photos.length - 1];
+          if (latest && !latest.caption && next.status !== 'signed') next = editPhotoCaption(next, latest.id, text, endedAt);
+        }
+        continue;
+      }
+      next = heard.record;
+      if (heard.command?.type === 'go-section') await choose(heard.command.section);
+      if (heard.command?.type === 'next-step') chipText = moveStep(1) ?? heard.chip;
+      if (heard.command?.type === 'previous-step') chipText = moveStep(-1) ?? heard.chip;
+      if (heard.command?.type === 'pause') {
+        pausedRef.current = true;
+        setPaused(true);
+      }
+      if (heard.command?.type === 'resume') {
+        pausedRef.current = false;
+        setPaused(false);
+      }
+      if (heard.command?.type === 'stop-recording') {
+        pausedRef.current = false;
+        setPaused(false);
+        listeningRef.current = false;
+        setListening(false);
+        await recorderRef.current.stop();
+      }
+      if (!chipText && heard.chip) chipText = heard.chip;
+    }
+    recordRef.current = next;
+    setSaved(next);
+    await db.saveSession(next);
+    setLines(feedLines(next));
+    setHasContent(entryHasContent(next));
+    setTimers(next.timers ?? []);
+    if (chipText) {
+      setChip(chipText);
+      window.setTimeout(() => setChip((current) => (current === chipText ? null : current)), 2800);
+    }
+    setStatus(chipText ?? (notice || 'Saved on this phone'));
+  }
+
+  function stepNumber(): string | null {
+    const steps = recordRef.current?.eln?.steps ?? [];
+    return steps[stepRef.current]?.number ?? null;
+  }
+
+  function moveStep(delta: number): string | null {
+    const steps = recordRef.current?.eln?.steps ?? [];
+    const total = steps.length;
+    if (!total) return null;
+    if (delta > 0 && stepRef.current >= total - 1) {
+      benchRef.current = false;
+      setBench(false);
+      return 'Steps complete';
+    }
+    const next = Math.min(total - 1, Math.max(0, stepRef.current + delta));
+    stepRef.current = next;
+    setStepIndex(next);
+    const step = steps[next];
+    return step ? `Step ${next + 1} of ${total}` : null;
   }
 
   async function saveTitle(nextTitle: string) {
@@ -209,6 +332,119 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     setEditingTitle(false);
     await db.saveSession(updated);
   }
+
+  useEffect(() => {
+    if (!bench) return;
+    let cancelled = false;
+    let active: { release: () => Promise<void> } | null = null;
+    const wakeLock = (navigator as Navigator & { wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock;
+    if (!wakeLock) {
+      setWake('off');
+      return;
+    }
+    const request = () => {
+      if (cancelled || document.visibilityState === 'hidden') return;
+      void wakeLock.request('screen').then((lock) => {
+        if (cancelled) void lock.release();
+        else {
+          active = lock;
+          setWake('on');
+        }
+      }).catch(() => setWake('off'));
+    };
+    request();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') request();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      void active?.release();
+    };
+  }, [bench]);
+
+  useEffect(() => {
+    const onHeard = (event: Event) => {
+      const text = (event as CustomEvent<string>).detail;
+      const current = recordRef.current;
+      if (!current || !text) return;
+      const now = new Date().toISOString();
+      const heard = interpretHeard(current, {
+        rawText: text,
+        vocabulary: vocabRef.current,
+        startedAt: now,
+        endedAt: now,
+        confidence: null,
+        audioUri: null,
+        audioStartMs: null,
+        audioEndMs: null,
+        createdBy: 'speech',
+      }, { next: createId }, {
+        commandsEnabled: localStorage.getItem('voice-commands') !== '0',
+        benchStep: benchRef.current ? stepNumber() : null,
+        paused: pausedRef.current,
+        captionOnly: document.activeElement?.id === 'photo-caption',
+      });
+      let next = heard.record;
+      if (heard.command?.type === 'pause') {
+        pausedRef.current = true;
+        setPaused(true);
+      }
+      if (heard.command?.type === 'resume') {
+        pausedRef.current = false;
+        setPaused(false);
+      }
+      if (!heard.command && document.activeElement?.id === 'photo-caption' && heard.correctedText.trim()) {
+        const text = heard.correctedText.trim();
+        setCaption(text);
+        const latest = next.photos[next.photos.length - 1];
+        if (latest && !latest.caption && next.status !== 'signed') next = editPhotoCaption(next, latest.id, text, now);
+      }
+      recordRef.current = next;
+      setSaved(next);
+      void db.saveSession(next);
+      setTimers(next.timers ?? []);
+      setLines(feedLines(next));
+      setHasContent(entryHasContent(next));
+      if (heard.command?.type === 'go-section') void choose(heard.command.section);
+      const moved = heard.command?.type === 'next-step' ? moveStep(1) : heard.command?.type === 'previous-step' ? moveStep(-1) : null;
+      if (moved || heard.chip) setChip(moved ?? heard.chip);
+    };
+    window.addEventListener('voice-app-heard', onHeard);
+    return () => window.removeEventListener('voice-app-heard', onHeard);
+  }, [db]);
+
+  async function onPhoto(file: File | undefined) {
+    const current = recordRef.current;
+    if (!current || !file) return;
+    const next = await attachPhoto(db, current, file, section, caption);
+    recordRef.current = next;
+    setSaved(next);
+    await db.saveSession(next);
+    setHasContent(entryHasContent(next));
+    setCaption('');
+    setChip('Photo saved');
+  }
+
+  useEffect(() => {
+    if (!timers.some((timer) => timer.status === 'running')) return;
+    const tick = window.setInterval(() => {
+      const clock = Date.now();
+      setNowMs(clock);
+      const current = recordRef.current;
+      if (!current) return;
+      const next = reconcileTimers(current, new Date(clock).toISOString());
+      if (next === current) return;
+      recordRef.current = next;
+      setSaved(next);
+      setTimers(next.timers);
+      const ended = next.timers.some((timer, index) => timer.status === 'completed' && current.timers[index]?.status === 'running');
+      if (ended) setChip('Timer ended');
+      void db.saveSession(next);
+    }, 1000);
+    return () => window.clearInterval(tick);
+  }, [db, timers]);
 
   function toggle() {
     if (listeningRef.current) void finish();
@@ -253,6 +489,11 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       <div className={listening ? 'wave live' : 'wave'} aria-hidden="true">
         {levels.map((height, index) => <span key={index} style={listening ? { height } : undefined} />)}
       </div>
+      {chip ? <p className="command-chip" id="command-chip" role="status">{chip}</p> : null}
+      {paused ? <p className="meta">Paused. Say resume to continue, or stop recording to finish.</p> : null}
+      {timers.filter((timer) => timer.status === 'running').map((timer) => (
+        <p key={timer.id} className="timer-chip" id="minute-timer">{timerReadout(timer, nowMs)}</p>
+      ))}
       <p className="chip-label">Routing to</p>
       <div className="chips scroll" role="toolbar" aria-label="Section">
         {SECTIONS.map((name) => (
@@ -272,6 +513,33 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
           </p>
         ))}
       </section>
+      <PhotoFigures photos={photos} section={section} />
+      <div className="row">
+        <label className="btn quiet file">Camera or library
+          <input id="entry-photo" type="file" accept="image/*" onChange={(event) => { void onPhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+        </label>
+        <button type="button" id="bench-toggle" className="btn quiet" onClick={() => { const next = !bench; benchRef.current = next; setBench(next); }}>Bench mode</button>
+      </div>
+      <label className="field"><span>Photo caption</span>
+        <input id="photo-caption" type="text" value={caption} placeholder="Type a caption, or tap here and speak" onChange={(event) => setCaption(event.target.value)} />
+      </label>
+      {bench ? (
+        <section className="bench-screen" id="bench-mode">
+          <p className="eyebrow">Bench mode {wake === 'on' ? '· screen awake' : wake === 'off' ? '· screen may sleep' : ''}</p>
+          <p className="bench-progress">{protocolSteps.length ? `${stepIndex + 1} of ${protocolSteps.length}` : 'No steps'}</p>
+          {chip ? <p className="command-chip" role="status">{chip}</p> : null}
+          {timers.filter((timer) => timer.status === 'running').map((timer) => (
+            <p key={timer.id} className="timer-chip">{timerReadout(timer, nowMs)}</p>
+          ))}
+          <h2>{protocolSteps[stepIndex]?.text || 'This entry has no protocol steps.'}</h2>
+          <p className="meta">{protocolSteps[stepIndex] ? `Step ${protocolSteps[stepIndex].number}. Speech in this step is saved as an adjustment.` : 'Open a template entry to walk its steps.'}</p>
+          <div className="row bench-actions">
+            <button type="button" className="btn quiet" onClick={() => { const label = moveStep(-1); if (label) setChip(label); }}>Previous</button>
+            <button type="button" className="btn primary" onClick={() => { const label = moveStep(1); if (label) setChip(label); }}>Done</button>
+          </div>
+          <button type="button" className="text-btn" onClick={() => { benchRef.current = false; setBench(false); }}>Leave bench mode</button>
+        </section>
+      ) : null}
       <div className="record-dock">
         <button type="button" id="record-toggle" className={listening ? 'record-go stop' : 'record-go'} aria-label={listening ? 'Stop' : 'Record'} onClick={toggle}>
           {listening ? <span className="tab-record-square" /> : <span className="tab-record-dot" />}
@@ -280,6 +548,15 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       </div>
     </main>
   );
+}
+
+function timerReadout(timer: TimerEvent, now: number): string {
+  const end = Date.parse(timer.startedAt) + timer.durationMs;
+  const left = Math.min(timer.durationMs, Math.max(0, end - now));
+  const totalSeconds = Math.ceil(left / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${timer.label} · ${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
 function displayTitle(stored: string, templateName: string): string {
