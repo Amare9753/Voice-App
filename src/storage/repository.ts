@@ -164,6 +164,7 @@ export class SessionRepository {
       photos: photos.map((photo) => mapPhoto(photo, suggestions.filter((item) => item.photo_id === photo.id))),
       timers: timers.map(mapTimer),
       commands: commands.map(mapCommand),
+      attachments: eln?.attachments ?? [],
     };
   }
 

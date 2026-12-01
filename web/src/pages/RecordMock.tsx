@@ -5,12 +5,14 @@ import { interpretHeard } from '@core/domain/heard';
 import { deleteUtterance, editPhotoCaption, reconcileTimers, renameSession, setSectionLock } from '@core/domain/session';
 import { floatToPcm16 } from '@core/domain/wav';
 import { defaultExperimentTitle } from './startEntry';
+import { speechModelById } from '@core/domain/speechModels';
 import { buildAsrPrompt } from '@core/domain/vocabulary';
 import { encodeWav, resampleFloat32 } from '@core/domain/wav';
 import { transcribeClip } from '@core/services/capture/transcribeClip';
 import type { ElnSectionId, SectionId, SessionRecord, TimerEvent, VocabularyEntry } from '@core/domain/types';
 import { BenchRecorder } from '../audio/recorder';
 import { useNotebook } from '../notebook';
+import { storeAttachment } from '../files';
 import { attachPhoto, PhotoFigures, useEntryPhotos } from '../photos';
 import { go } from '../route';
 import { transcribeSamples } from '../speech/whisperWeb';
@@ -208,7 +210,9 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       const clipId = createId();
       await db.putBlob('audio', clipId, encodeWav(floatToPcm16(audio), 16_000));
       const prompt = buildAsrPrompt(vocabRef.current);
-      const ready = (await db.getSetting('whisperReady')) === '1';
+      const chosen = speechModelById(await db.getSetting('whisperModel'));
+      const readyKey = chosen.id === 'tiny' ? 'whisperReady' : `whisperReady:${chosen.id}`;
+      const ready = (await db.getSetting(readyKey)) === '1';
       setStatus(ready ? 'Transcribing on this phone' : 'Audio saved. Download the speech model to transcribe it.');
       const endedAt = new Date().toISOString();
       const startedAt = new Date(Date.now() - Math.round((audio.length / 16_000) * 1000)).toISOString();
@@ -224,7 +228,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
         engine: {
           transcribeWav: () => {
             if (!ready) throw new Error('Download the speech model first. The audio is saved on this phone.');
-            return transcribeSamples(audio, prompt);
+            return transcribeSamples(audio, prompt, chosen.id);
           },
         },
       });
@@ -415,6 +419,22 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     return () => window.removeEventListener('voice-app-heard', onHeard);
   }, [db]);
 
+  async function onFile(file: File | undefined) {
+    const current = recordRef.current;
+    if (!current || !file) return;
+    try {
+      const stored = await storeAttachment(db, current, file, section);
+      recordRef.current = stored.record;
+      setSaved(stored.record);
+      await db.saveSession(stored.record);
+      setHasContent(true);
+      setChip('File attached');
+      setStatus(stored.warning ?? `${file.name} saved on this phone`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Could not attach that file.');
+    }
+  }
+
   async function onPhoto(file: File | undefined) {
     const current = recordRef.current;
     if (!current || !file) return;
@@ -517,6 +537,9 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       <div className="row">
         <label className="btn quiet file">Camera or library
           <input id="entry-photo" type="file" accept="image/*" onChange={(event) => { void onPhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+        </label>
+        <label className="btn quiet file">Attach file
+          <input id="entry-file" type="file" onChange={(event) => { void onFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
         </label>
         <button type="button" id="bench-toggle" className="btn quiet" onClick={() => { const next = !bench; benchRef.current = next; setBench(next); }}>Bench mode</button>
       </div>

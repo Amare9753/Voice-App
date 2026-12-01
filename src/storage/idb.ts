@@ -3,7 +3,7 @@ import type { Protocol, ProtocolTemplate, SessionRecord, SessionSummary, Vocabul
 const DB_NAME = 'core-capture';
 const DB_VERSION = 3;
 
-export type BlobKind = 'audio' | 'photo';
+export type BlobKind = 'audio' | 'photo' | 'file';
 
 interface NotebookStores {
   sessions: SessionRecord;
@@ -62,6 +62,7 @@ export class NotebookDb {
       contentHash: record.contentHash ?? record.eln?.contentHash ?? null,
       signedTimeZone: record.signedTimeZone ?? record.eln?.signedTimeZone ?? null,
       addenda: record.addenda ?? record.eln?.addenda ?? [],
+      attachments: record.attachments ?? record.eln?.attachments ?? [],
     };
   }
 
@@ -84,6 +85,7 @@ export class NotebookDb {
       const photoId = photoIdFromUri(photo.uri) ?? photo.id;
       await this.deleteBlob('photo', photoId);
     }
+    for (const file of record.attachments ?? []) await this.deleteBlob('file', file.id);
   }
 
   async listVocabulary(): Promise<VocabularyEntry[]> {

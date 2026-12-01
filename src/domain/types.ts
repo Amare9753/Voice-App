@@ -192,6 +192,43 @@ export interface ProtocolTable {
   rows: string[][];
 }
 
+export interface ColumnPreset {
+  name: string;
+  columns: string[];
+}
+
+export interface SpokenCell {
+  text: string;
+  uncertain: boolean;
+}
+
+export interface SpokenRow {
+  id: string;
+  cells: SpokenCell[];
+}
+
+export interface SpokenTable {
+  id: string;
+  section: ElnSectionId;
+  title: string;
+  headers: string[];
+  rows: SpokenRow[];
+  corrections?: Array<{ heard: string; written: string }>;
+  addendum?: boolean;
+}
+
+export interface Attachment {
+  id: string;
+  sessionId: string;
+  name: string;
+  size: number;
+  mediaType: string;
+  sha256: string;
+  section: ElnSectionId | null;
+  addedAt: string;
+  addendum?: boolean;
+}
+
 export interface ProtocolTemplate {
   id: string;
   name: string;
@@ -207,6 +244,7 @@ export interface ProtocolTemplate {
   steps: ProtocolStep[];
   table: ProtocolTable | null;
   footnotes: string[];
+  columnPresets?: ColumnPreset[];
 }
 
 export type ElnSectionId = 'objective' | 'materials' | 'procedure' | 'observations' | 'results' | 'conclusion';
@@ -261,6 +299,9 @@ export interface ElnEntry {
   footnotes: string[];
   blocks: ElnBlock[];
   deviations: ElnDeviation[];
+  dataTables?: SpokenTable[];
+  columnPresets?: ColumnPreset[];
+  attachments?: Attachment[];
   contentHash?: string | null;
   signedTimeZone?: string | null;
   addenda?: EntryAddendum[];
@@ -269,6 +310,7 @@ export interface ElnEntry {
 export interface SessionRecord extends Session {
   utterances: Utterance[];
   photos: Photo[];
+  attachments?: Attachment[];
   timers: TimerEvent[];
   commands: CommandLog[];
   protocol: ProtocolSnapshot | null;

@@ -1,3 +1,4 @@
+import { PCR_GEL_PRESET } from './spokenTable';
 import type { MaterialGroup, ProtocolStep, ProtocolTable, ProtocolTemplate } from './types';
 import { stepsFromDrafts } from './protocol';
 
@@ -112,6 +113,7 @@ export function builtinPcrTemplate(now = '2026-01-01T00:00:00.000Z'): ProtocolTe
     steps: templateSteps(parsed.steps, () => `pcr-step-${step++}`),
     table: parsed.table,
     footnotes: parsed.footnotes,
+    columnPresets: [PCR_GEL_PRESET],
   };
 }
 

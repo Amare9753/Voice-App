@@ -662,6 +662,32 @@ th { color: var(--muted); font-weight: 650; background: var(--surface); }
   border-top: 1px solid var(--line);
   font-size: 16px;
 }
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  margin: 8px 0;
+}
+.data-table th, .data-table td {
+  border: 1px solid var(--line);
+  padding: 6px;
+  text-align: left;
+  vertical-align: top;
+}
+.data-table th { background: var(--surface); }
+.data-table input, .cell-tap {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  text-align: left;
+  white-space: normal;
+}
+.cell-uncertain { background: #fff3c4; }
+.model-choice { padding: 10px 0; border-top: 1px solid var(--line); }
+.model-choice .row { margin-top: 8px; }
 .timer {
   margin: 0;
   font-variant-numeric: tabular-nums;

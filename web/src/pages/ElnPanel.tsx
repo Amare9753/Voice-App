@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { adjustmentLabel } from '@core/domain/eln';
 import { editElnBlock, editElnDeviation, moveElnSentence, updateElnHeader } from '@core/domain/session';
 import type { ElnBlock, ElnSectionId, ProtocolStep, SessionRecord } from '@core/domain/types';
+import { SpokenTableView, tablesFor } from './SpokenTables';
 import type { ExportFormat } from '@core/export/bundle';
 
 const SECTIONS: ElnSectionId[] = ['objective', 'materials', 'procedure', 'observations', 'results', 'conclusion'];
@@ -66,8 +67,9 @@ export function ElnPanel({
 
       {SECTIONS.map((section) => {
         const sentences = entry.blocks.filter((block) => block.section === section);
+        const tables = tablesFor(record, section);
         const showSteps = section === 'procedure';
-        if (!showSteps && section !== 'materials' && sentences.length === 0 && section !== 'objective') return null;
+        if (!showSteps && section !== 'materials' && sentences.length === 0 && tables.length === 0 && section !== 'objective') return null;
         return (
           <div key={section} className="entry-section">
             <h3>{LABELS[section]}</h3>
@@ -96,6 +98,9 @@ export function ElnPanel({
                 ))}
               </div>
             )) : null}
+            {tables.map((table) => (
+              <SpokenTableView key={table.id} record={record} table={table} editable={!signed} commit={commit} />
+            ))}
             {sentences.map((block) => (
               <Sentence
                 key={block.id}

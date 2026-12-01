@@ -120,6 +120,27 @@ function canonicalEntry(record: SessionRecord) {
     title: record.title,
   };
   if (photos.length) payload.photos = photos;
+  const dataTables = (entry?.dataTables ?? []).filter((table) => !table.addendum).map((table) => {
+    const row: Record<string, unknown> = {
+      headers: table.headers,
+      id: table.id,
+      rows: table.rows.map((item) => item.cells.map((cell) => ({ text: cell.text, uncertain: cell.uncertain }))),
+      section: table.section,
+      title: table.title,
+    };
+    if (table.corrections?.length) row.corrections = table.corrections;
+    return row;
+  });
+  if (dataTables.length) payload.dataTables = dataTables;
+  const attachments = (record.attachments ?? entry?.attachments ?? []).filter((file) => file.sha256 && !file.addendum).map((file) => ({
+    id: file.id,
+    mediaType: file.mediaType,
+    name: file.name,
+    section: file.section ?? null,
+    sha256: file.sha256,
+    size: file.size,
+  }));
+  if (attachments.length) payload.attachments = attachments;
   return payload;
 }
 

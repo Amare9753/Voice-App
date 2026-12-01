@@ -1,6 +1,9 @@
 import { routeElnTranscript } from './eln';
+import { PCR_GEL_PRESET } from './spokenTable';
+import { PCR_TEMPLATE_ID } from './pcrTemplate';
 import { canonicalStep, findStep, snapshotFromProtocol } from './protocol';
 import type {
+  Attachment,
   CommandLog,
   ElnBlock,
   ElnDeviation,
@@ -13,6 +16,7 @@ import type {
   SectionId,
   SectionLockSource,
   SessionRecord,
+  SpokenTable,
   StepModification,
   TimerEvent,
   Utterance,
@@ -50,6 +54,7 @@ export function createEmptySession(input: { id: string; title: string; now: stri
     recordingMode: 'push-to-talk',
     utterances: [],
     photos: [],
+    attachments: [],
     timers: [],
     commands: [],
     protocol: null,
@@ -111,6 +116,9 @@ export function startElnEntry(record: SessionRecord, template: ProtocolTemplate,
     footnotes: [...template.footnotes],
     blocks: [],
     deviations: [],
+    dataTables: [],
+    columnPresets: template.columnPresets ?? (template.id === PCR_TEMPLATE_ID ? [PCR_GEL_PRESET] : []),
+    attachments: [],
   };
   return touch({ ...record, title: record.title === 'Bench note' || record.title === 'Untitled experiment' ? template.name : record.title, eln: entry }, input.now);
 }
@@ -398,6 +406,77 @@ export function deleteUtterance(record: SessionRecord, utteranceId: string, now:
 export function addPhoto(record: SessionRecord, photo: Photo, now: string): SessionRecord {
   ensureDraft(record);
   return touch({ ...record, photos: [...record.photos, photo] }, now);
+}
+
+export function addDataTable(record: SessionRecord, table: SpokenTable, now: string): SessionRecord {
+  if (!record.eln) return record;
+  const tables = [...(record.eln.dataTables ?? []), table];
+  if (record.status === 'signed' || table.addendum) {
+    const next = {
+      ...record,
+      eln: { ...record.eln, dataTables: tables },
+      updatedAt: now,
+    };
+    return next;
+  }
+  ensureDraft(record);
+  return touch({ ...record, eln: { ...record.eln, dataTables: tables } }, now);
+}
+
+export function editSpokenCell(
+  record: SessionRecord,
+  tableId: string,
+  rowId: string,
+  index: number,
+  text: string,
+  now: string,
+): SessionRecord {
+  ensureDraft(record);
+  return mapTable(record, tableId, now, (table) => ({
+    ...table,
+    rows: table.rows.map((row) => {
+      if (row.id !== rowId) return row;
+      const cells = row.cells.map((cell, cellIndex) => (cellIndex === index ? { text, uncertain: false } : cell));
+      return { ...row, cells };
+    }),
+  }));
+}
+
+export function addSpokenRow(record: SessionRecord, tableId: string, rowId: string, now: string): SessionRecord {
+  ensureDraft(record);
+  return mapTable(record, tableId, now, (table) => ({
+    ...table,
+    rows: [...table.rows, { id: rowId, cells: table.headers.map(() => ({ text: '', uncertain: false })) }],
+  }));
+}
+
+export function deleteSpokenRow(record: SessionRecord, tableId: string, rowId: string, now: string): SessionRecord {
+  ensureDraft(record);
+  return mapTable(record, tableId, now, (table) => ({
+    ...table,
+    rows: table.rows.filter((row) => row.id !== rowId),
+  }));
+}
+
+export function addAttachment(record: SessionRecord, attachment: Attachment, now: string): SessionRecord {
+  const attachments = [...(record.attachments ?? []), attachment];
+  const eln = record.eln ? { ...record.eln, attachments } : record.eln;
+  if (record.status === 'signed' || attachment.addendum) {
+    return { ...record, attachments, eln, updatedAt: now };
+  }
+  ensureDraft(record);
+  return touch({ ...record, attachments, eln }, now);
+}
+
+function mapTable(record: SessionRecord, tableId: string, now: string, update: (table: SpokenTable) => SpokenTable): SessionRecord {
+  if (!record.eln) return record;
+  return touch({
+    ...record,
+    eln: {
+      ...record.eln,
+      dataTables: (record.eln.dataTables ?? []).map((table) => (table.id === tableId && !table.addendum ? update(table) : table)),
+    },
+  }, now);
 }
 
 export function attachOcr(

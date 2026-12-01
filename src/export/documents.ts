@@ -123,7 +123,19 @@ export function auditLines(record: SessionRecord, options: ExportOptions): Docum
         text: `${item.startedAt}–${item.endedAt} ${modificationAudit(item)} Source utterance ${item.utteranceId}.`,
       });
       lines.push({ kind: 'body', text: `Heard: ${item.rawText}` });
-      if (item.text !== (item.sourceText ?? item.text)) lines.push({ kind: 'body', text: `Edited note: ${item.text}` });
+      if (item.text !== (item.sourceText ?? item.text))       lines.push({ kind: 'body', text: `Edited note: ${item.text}` });
+    }
+  }
+  if ((record.eln?.dataTables ?? []).length > 0) {
+    lines.push({ kind: 'heading', text: 'Tables' });
+    for (const table of record.eln?.dataTables ?? []) {
+      lines.push({ kind: 'body', text: `${table.section} ${table.title}, ${table.rows.length} row${table.rows.length === 1 ? '' : 's'}${table.addendum ? ', addendum' : ''}.` });
+    }
+  }
+  if ((record.attachments ?? []).length > 0) {
+    lines.push({ kind: 'heading', text: 'Attachments' });
+    for (const file of record.attachments ?? []) {
+      lines.push({ kind: 'body', text: `${file.addedAt} ${file.name}, ${file.size} bytes, ${file.section ?? 'entry'}, sha256 ${file.sha256}${file.addendum ? ', addendum' : ''}.` });
     }
   }
   if (record.timers.length > 0) {

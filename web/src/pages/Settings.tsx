@@ -6,6 +6,7 @@ import type { VocabularyEntry } from '@core/domain/types';
 import { addVocabularyEntry, removeVocabularyEntry } from '@core/domain/vocabulary';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
+import { SpeechModelPanel } from './SpeechModelPanel';
 
 type Theme = 'light' | 'dark';
 
@@ -83,6 +84,7 @@ export function SettingsPage() {
           <i />
         </button>
       </section>
+      <SpeechModelPanel />
       <section className="settings-group" id="voice-commands">
         <h2>Voice commands</h2>
         <label className="switch">Commands while recording
@@ -132,7 +134,7 @@ export function SettingsPage() {
         ) : null}
         {checkError ? <p className="banner warn">{checkError}</p> : null}
       </section>
-      <p className="fine">Version 0.9.0. Stays on this phone.</p>
+      <p className="fine">Version 0.10.0. Stays on this phone.</p>
     </main>
   );
 }

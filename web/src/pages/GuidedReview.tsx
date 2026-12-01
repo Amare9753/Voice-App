@@ -4,6 +4,7 @@ import { signOff, signOffBlockers } from '@core/domain/session';
 import { ENTRY_MEANING_STATEMENT } from '@core/domain/types';
 import type { ElnSectionId, SessionRecord } from '@core/domain/types';
 import { useNotebook } from '../notebook';
+import { storeAttachment } from '../files';
 import { attachPhoto, PhotoFigures, useEntryPhotos } from '../photos';
 import { go } from '../route';
 import { ElnPanel } from './ElnPanel';
@@ -39,6 +40,17 @@ export function GuidedReview({ id }: { id: string }) {
   async function commit(next: SessionRecord) {
     setRecord(next);
     await db.saveSession(next);
+  }
+
+  async function onFile(file: File | undefined) {
+    if (!record || !file) return;
+    try {
+      const stored = await storeAttachment(db, record, file, section);
+      await commit(stored.record);
+      setMessage(stored.warning ?? 'File attached.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not attach that file.');
+    }
   }
 
   async function onPhoto(file: File | undefined) {
@@ -95,6 +107,9 @@ export function GuidedReview({ id }: { id: string }) {
         </label>
         <label className="btn quiet file">Camera or library
           <input id="review-photo" type="file" accept="image/*" onChange={(event) => { void onPhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+        </label>
+        <label className="btn quiet file">Attach file
+          <input id="review-file" type="file" onChange={(event) => { void onFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
         </label>
       </section>
       <section className="sign-sheet" id="sign-entry">
