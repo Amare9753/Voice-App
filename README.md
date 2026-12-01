@@ -26,7 +26,7 @@ On the iPhone:
 1. Open the site in Safari (not Chrome).
 2. Tap **Share → Add to Home Screen**.
 3. Open **Core Capture** from the home screen. The first visit needs a network connection so Safari can load the app. After that, the service worker keeps it available offline.
-4. Open **Speech model** and tap **Download tiny English model** once, on Wi-Fi. That downloads `Xenova/whisper-tiny.en` (q8) into the browser cache. Later transcription does not use the network. If the cache is missing, transcription refuses to fetch it again until you tap the button.
+4. Open **Settings → Speech** and tap **Download** next to Faster (Tiny, 43 MB) once, on Wi-Fi. That downloads `Xenova/whisper-tiny.en` (q8) into the browser cache. Later transcription does not use the network. If the cache is missing, transcription refuses to fetch it again until you tap the button.
 5. Allow the microphone when you tap the round Talk button. Allow notifications if you want a system alert when a timer ends. iOS shows notification alerts for a home-screen app; a normal Safari tab may only show the in-app banner. If the phone sleeps, the timer is caught up the next time you open the app.
 
 The English tiny model is English-only, so the app does not send a language or task flag to it. A multilingual checkpoint still receives `language: en` and `task: transcribe`. Lab terms from Settings are passed as a Whisper prompt when the on-device model accepts one, and the same terms are applied afterwards as whole-word corrections. A hands-free command is recognized only when the utterance is the command itself, optionally starting with “Voice app,” so a word inside a sentence is kept as a note.
