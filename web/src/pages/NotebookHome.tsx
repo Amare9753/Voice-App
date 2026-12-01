@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { notebookRow, type NotebookRow } from '@core/domain/notebookList';
+import type { ProtocolTemplate } from '@core/domain/types';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
+import { startEntry } from './startEntry';
 
 const STATUS_LABEL = { draft: 'Draft', signed: 'Signed' } as const;
 
@@ -14,6 +16,8 @@ export function NotebookHome() {
   const [draftOnly, setDraftOnly] = useState(false);
   const [signedOnly, setSignedOnly] = useState(false);
   const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const [picker, setPicker] = useState(false);
+  const [library, setLibrary] = useState<ProtocolTemplate[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -22,6 +26,7 @@ export function NotebookHome() {
       const records = (await Promise.all(summaries.map((item) => db.getSession(item.id)))).filter((item) => item !== null);
       if (!active) return;
       setRows(records.map((record) => notebookRow(record)));
+      setLibrary(await db.listTemplates());
     })();
     return () => {
       active = false;
@@ -77,7 +82,8 @@ export function NotebookHome() {
         <button type="button" className={draftOnly ? 'chip on' : 'chip'} onClick={() => { setDraftOnly(!draftOnly); setSignedOnly(false); }}>Draft</button>
         <button type="button" className={signedOnly ? 'chip on' : 'chip'} onClick={() => { setSignedOnly(!signedOnly); setDraftOnly(false); }}>Signed</button>
       </div>
-      {emptyNotebook ? <p className="empty">No entries yet. Tap Record or start from a template.</p> : null}
+      <button type="button" className="btn primary" id="new-entry" onClick={() => setPicker(true)}>New entry</button>
+      {emptyNotebook ? <p className="empty">No entries yet. Tap New entry or start from a template.</p> : null}
       {rows !== null && !emptyNotebook && projects.length === 0 ? <p className="empty">No entries match.</p> : null}
       {projects.map(([project, list]) => {
         const open = !closed[project];
@@ -89,7 +95,7 @@ export function NotebookHome() {
               <i className={open ? 'chevron open' : 'chevron'} />
             </button>
             {open ? list.map((entry) => (
-              <button key={entry.sessionId} type="button" className="entry-row" onClick={() => go({ name: 'entry', id: entry.sessionId, phase: 'review' })}>
+              <button key={entry.sessionId} type="button" className="entry-row" onClick={() => go(entry.status === 'signed' ? { name: 'entry', id: entry.sessionId, phase: 'review' } : { name: 'record', sessionId: entry.sessionId })}>
                 <span className="entry-id">{entry.entryId}</span>
                 <span className="entry-title">{entry.title}</span>
                 <span className="entry-meta">{entry.date} · {entry.template}</span>
@@ -99,6 +105,20 @@ export function NotebookHome() {
           </section>
         );
       })}
+      {picker ? (
+        <div className="sheet-backdrop" onClick={() => setPicker(false)}>
+          <div className="sheet" role="dialog" aria-label="Choose a template" onClick={(event) => event.stopPropagation()}>
+            <h2>Choose a template</h2>
+            {library.map((template) => (
+              <button key={template.id} type="button" className="sheet-row" onClick={() => void startEntry(db, template)}>
+                <strong>{template.name}</strong>
+                <span>{template.steps.length} steps</span>
+              </button>
+            ))}
+            <button type="button" className="btn quiet" onClick={() => setPicker(false)}>Cancel</button>
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }

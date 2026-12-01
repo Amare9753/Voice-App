@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react';
-import { signOff, signOffBlockers } from '@core/domain/session';
 import { entryProject } from '@core/domain/notebookList';
 import type { SessionRecord } from '@core/domain/types';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
-import { shareSession } from '../share';
 
 const INDEX = [
   ['objective', 'Objective'],
@@ -19,53 +17,22 @@ const INDEX = [
 export function EntryView({ id }: { id: string }) {
   const db = useNotebook();
   const [record, setRecord] = useState<SessionRecord | null>(null);
-  const [author, setAuthor] = useState('');
-  const [message, setMessage] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
     void (async () => {
       const loaded = await db.getSession(id);
-      const saved = await db.getSetting('researcherName');
       if (!active || !loaded) return;
+      if (loaded.status !== 'signed') {
+        go({ name: 'record', sessionId: loaded.id });
+        return;
+      }
       setRecord(loaded);
-      setAuthor(loaded.signedBy || saved || '');
     })();
     return () => {
       active = false;
     };
   }, [db, id]);
-
-  async function sign() {
-    if (!record || record.status === 'signed') return;
-    const blockers = signOffBlockers(record);
-    if (blockers.length > 0) {
-      setMessage(blockers[0] ?? 'Add a note before signing.');
-      return;
-    }
-    try {
-      const next = signOff(record, { name: author, now: new Date().toISOString() });
-      await db.setSetting('researcherName', author.trim());
-      await db.saveSession(next);
-      setRecord(next);
-      setMessage('Signed. You can export.');
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Could not sign.');
-    }
-  }
-
-  async function exportEntry() {
-    if (!record || record.status !== 'signed') return;
-    setBusy(true);
-    try {
-      await shareSession(db, record, 'pdf', record.eln ? 'entry' : 'record', false);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Export failed.');
-    } finally {
-      setBusy(false);
-    }
-  }
 
   if (!record) return <main className="page"><p>Opening entry…</p></main>;
   const entry = record.eln;
@@ -92,7 +59,7 @@ export function EntryView({ id }: { id: string }) {
         <Meta label="Project" value={project} />
         <Meta label="Title" value={record.title} />
         <Meta label="Date" value={entry?.recordedOn || record.createdAt.slice(0, 10)} />
-        <Meta label="Author" value={record.signedBy || author || '—'} />
+        <Meta label="Author" value={record.signedBy || '—'} />
         <Meta label="Protocol" value={entry?.protocolReference || '—'} />
       </section>
       {entry ? (
@@ -162,22 +129,12 @@ export function EntryView({ id }: { id: string }) {
         </section>
       ) : null}
 
-      <section className="sign-sheet" id="sign-off">
-        <h2>Sign-off</h2>
-        <label>
-          Performed by
-          <input type="text" value={author} disabled={signed} onChange={(event) => setAuthor(event.target.value)} />
-        </label>
-        <p>{signed ? `Signed by ${record.signedBy}.` : 'Export stays off until this entry is signed.'}</p>
-        {message ? <p className="meta">{message}</p> : null}
-      </section>
-      <div className="stepper" id="entry-actions" aria-label="Entry actions">
-        <button type="button" className="step" onClick={() => document.getElementById('entry-view')?.scrollIntoView({ block: 'start' })}>Review</button>
-        <span className="step-arrow" aria-hidden="true" />
-        <button type="button" className={signed ? 'step' : 'step on'} disabled={signed} onClick={() => void sign()}>Sign</button>
-        <span className="step-arrow" aria-hidden="true" />
-        <button type="button" className={signed ? 'step on' : 'step'} disabled={!signed || busy} onClick={() => void exportEntry()}>Export</button>
-      </div>
+      {signed ? (
+        <div className="signed-export" id="entry-actions">
+          <p className="meta">Signed by {record.signedBy}.</p>
+          <button type="button" className="btn primary" onClick={() => go({ name: 'export', id: record.id })}>Export</button>
+        </div>
+      ) : null}
     </main>
   );
 }
