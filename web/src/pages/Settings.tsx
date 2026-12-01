@@ -5,7 +5,9 @@ import { createEmptySession } from '@core/domain/session';
 import type { VocabularyEntry } from '@core/domain/types';
 import { addVocabularyEntry, removeVocabularyEntry } from '@core/domain/vocabulary';
 import { clampTextScale, type ContrastChoice, type ThemeChoice } from '@core/domain/appearance';
+import { APP_VERSION, AUDIO_CUE_DETAILS, COMMAND_DETAILS } from '@core/domain/presentation';
 import { applyAppearance, offerUndo, readContrast, readTheme } from '../a11y';
+import { LearnMore } from '../chrome';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
 import { SpeechModelPanel } from './SpeechModelPanel';
@@ -68,8 +70,8 @@ export function SettingsPage() {
         <p className="eyebrow">On this phone</p>
         <h1>Settings</h1>
       </header>
-      <section className="settings-group" id="accessibility">
-        <h2>Accessibility</h2>
+      <section className="settings-group" id="display" aria-labelledby="display-heading">
+        <h2 id="display-heading">Display</h2>
         <div className="segment" role="group" aria-label="Theme">
           <button type="button" className={theme === 'system' ? 'on' : ''} aria-pressed={theme === 'system'} onClick={() => setTheme('system')}>System</button>
           <button type="button" className={theme === 'light' ? 'on' : ''} aria-pressed={theme === 'light'} onClick={() => setTheme('light')}>Light</button>
@@ -82,86 +84,92 @@ export function SettingsPage() {
           <input id="text-size" type="range" min="1" max="2" step="0.05" value={textScale} aria-valuetext={`${Math.round(textScale * 100)} percent`} onChange={(event) => setTextScale(clampTextScale(Number(event.target.value)))} />
         </label>
         <p className="meta">Text also follows the iPhone text size. The slider goes up to twice that size.</p>
+      </section>
+      <section className="settings-group" id="sound" aria-labelledby="sound-heading">
+        <h2 id="sound-heading">Sound & alerts</h2>
         <label className="switch">Audio cues
           <input type="checkbox" checked={audioOn} onChange={(event) => setAudioOn(event.target.checked)} />
         </label>
-        <p className="meta">Short tones for record start, record stop, a recognized command, and a finished timer. Motion follows the system reduce-motion setting.</p>
+        <LearnMore about="audio cues"><p className="meta">{AUDIO_CUE_DETAILS}</p></LearnMore>
       </section>
-      <section className="settings-group">
-        <h2>Notebook</h2>
-        <button type="button" className="settings-row" onClick={() => go({ name: 'model' })}>
-          <span>Speech model</span>
-          <i />
-        </button>
-        <button type="button" className="settings-row" onClick={() => go({ name: 'vocabulary' })}>
-          <span>Vocabulary</span>
+      <section className="settings-group" id="speech" aria-labelledby="speech-heading">
+        <h2 id="speech-heading">Speech</h2>
+        <SpeechModelPanel />
+        <div id="voice-commands">
+          <p className="settings-label">Voice commands</p>
+          <label className="switch">Commands while recording
+            <input type="checkbox" checked={commandsOn} onChange={(event) => {
+              setCommandsOn(event.target.checked);
+              localStorage.setItem('voice-commands', event.target.checked ? '1' : '0');
+            }} />
+          </label>
+          <LearnMore about="voice commands"><p className="meta">{COMMAND_DETAILS}</p></LearnMore>
+        </div>
+        <div id="vocabulary">
+          <p className="settings-label">Vocabulary</p>
+          <p className="meta">What you say, then how it should be written. Whole words only.</p>
+          <label className="field">Heard as
+            <input id="vocab-heard" type="text" value={heard} placeholder="e.g. mgcl2" onChange={(event) => setHeard(event.target.value)} />
+          </label>
+          <label className="field">Write as
+            <input id="vocab-written" type="text" value={written} placeholder="e.g. MgCl2" onChange={(event) => setWritten(event.target.value)} />
+          </label>
+          <button type="button" className="btn primary" disabled={!heard.trim() || !written.trim()} onClick={() => {
+            const next = addVocabularyEntry(terms, { id: createId(), spoken: heard.trim(), canonical: written.trim(), kind: 'term' });
+            setTerms(next);
+            setHeard('');
+            setWritten('');
+            void db.saveVocabulary(next);
+          }}>Add term</button>
+          <div className="vocab-list" id="vocab-list">
+            {shownTerms(terms).map((entry) => (
+              <div key={entry.id} className="vocab-row">
+                <span>{entry.spoken} → {entry.canonical}</span>
+                <button type="button" className="text-btn" onClick={() => {
+                  const next = removeVocabularyEntry(terms, entry.id);
+                  setTerms(next);
+                  void db.saveVocabulary(next);
+                  offerUndo(`Deleted ${entry.spoken}`, () => {
+                    const restored = addVocabularyEntry(next, entry);
+                    setTerms(restored);
+                    void db.saveVocabulary(restored);
+                  });
+                }}>Delete {entry.canonical}</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+      <section className="settings-group" id="notebook-settings" aria-labelledby="notebook-heading">
+        <h2 id="notebook-heading">Notebook</h2>
+        <button type="button" className="settings-row" onClick={() => go({ name: 'templates' })}>
+          <span>Templates</span>
           <i />
         </button>
         <button type="button" className="settings-row" onClick={() => void blank()}>
-          <span>Blank working note</span>
+          <span>Start a blank entry</span>
           <i />
         </button>
       </section>
-      <SpeechModelPanel />
-      <section className="settings-group" id="voice-commands">
-        <h2>Voice commands</h2>
-        <label className="switch">Commands while recording
-          <input type="checkbox" checked={commandsOn} onChange={(event) => {
-            setCommandsOn(event.target.checked);
-            localStorage.setItem('voice-commands', event.target.checked ? '1' : '0');
-          }} />
-        </label>
-        <p className="meta">A command counts only when the whole utterance is the command, with an optional “Voice app” at the start.</p>
-      </section>
-      <section className="settings-group" id="vocabulary">
-        <h2>Vocabulary</h2>
-        <p className="meta">Heard as, then written as. Whole words only. You can delete any default.</p>
-        <label className="field">Heard as
-          <input id="vocab-heard" type="text" value={heard} placeholder="e.g. mgcl2" onChange={(event) => setHeard(event.target.value)} />
-        </label>
-        <label className="field">Write as
-          <input id="vocab-written" type="text" value={written} placeholder="e.g. MgCl2" onChange={(event) => setWritten(event.target.value)} />
-        </label>
-        <button type="button" className="btn primary" disabled={!heard.trim() || !written.trim()} onClick={() => {
-          const next = addVocabularyEntry(terms, { id: createId(), spoken: heard.trim(), canonical: written.trim(), kind: 'term' });
-          setTerms(next);
-          setHeard('');
-          setWritten('');
-          void db.saveVocabulary(next);
-        }}>Add term</button>
-        <div className="vocab-list" id="vocab-list">
-          {shownTerms(terms).map((entry) => (
-            <div key={entry.id} className="vocab-row">
-              <span>{entry.spoken} → {entry.canonical}</span>
-              <button type="button" className="text-btn" onClick={() => {
-                const next = removeVocabularyEntry(terms, entry.id);
-                setTerms(next);
-                void db.saveVocabulary(next);
-                offerUndo(`Deleted ${entry.spoken}`, () => {
-                  const restored = addVocabularyEntry(next, entry);
-                  setTerms(restored);
-                  void db.saveVocabulary(restored);
-                });
-              }}>Delete {entry.canonical}</button>
-            </div>
-          ))}
-        </div>
-      </section>
-      <section className="settings-group" id="verify-file">
-        <h2>Verify a file</h2>
-        <p className="meta">Pick an exported JSON record. The check stays on this phone.</p>
+      <section className="settings-group" id="verify-file" aria-labelledby="data-heading">
+        <h2 id="data-heading">Data & verification</h2>
+        <p className="settings-label">Verify a file</p>
+        <p className="meta">Check an exported JSON record. The check stays on this phone.</p>
         <label className="btn quiet file">
-          Choose JSON
+          Choose a file
           <input id="verify-json" type="file" accept="application/json,.json" onChange={(event) => void verify(event.target.files?.[0])} />
         </label>
         {check ? (
           <p id="verify-result" className={check.match ? 'banner info' : 'banner warn'}>
-            {check.match ? 'Match' : 'Mismatch'} · {check.entryId || 'Entry'} · {check.computed.slice(0, 12)}
+            {check.match ? 'Match' : 'Does not match'} · {check.entryId || 'Entry'} · {check.computed.slice(0, 12)}
           </p>
         ) : null}
         {checkError ? <p className="banner warn">{checkError}</p> : null}
+        <p className="settings-label">Export and backup</p>
+        <p className="meta">Open a signed entry to export it or share a backup. The notebook stays on this phone.</p>
+        <button type="button" className="btn quiet" onClick={() => go({ name: 'home' })}>Open notebook</button>
       </section>
-      <p className="fine">Version 0.11.0. Stays on this phone.</p>
+      <p className="fine">Version {APP_VERSION}. Stays on this phone.</p>
     </main>
   );
 }

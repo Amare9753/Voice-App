@@ -4,6 +4,7 @@ import { INITIAL_VAD, nextVad, rmsPcm16 } from '@core/domain/vad';
 import { interpretHeard } from '@core/domain/heard';
 import { deleteUtterance, editPhotoCaption, reconcileTimers, renameSession, setSectionLock } from '@core/domain/session';
 import { floatToPcm16 } from '@core/domain/wav';
+import { recordingChrome } from '@core/domain/presentation';
 import { defaultExperimentTitle } from './startEntry';
 import { speechModelById } from '@core/domain/speechModels';
 import { buildAsrPrompt } from '@core/domain/vocabulary';
@@ -222,7 +223,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       const chosen = speechModelById(await db.getSetting('whisperModel'));
       const readyKey = chosen.id === 'tiny' ? 'whisperReady' : `whisperReady:${chosen.id}`;
       const ready = (await db.getSetting(readyKey)) === '1';
-      setStatus(ready ? 'Transcribing on this phone' : 'Audio saved. Download the speech model to transcribe it.');
+      setStatus(ready ? 'Turning speech into text on this phone' : 'Audio saved. Download a speech model in Settings to turn it into text.');
       const endedAt = new Date().toISOString();
       const startedAt = new Date(Date.now() - Math.round((audio.length / 16_000) * 1000)).toISOString();
       const result = await transcribeClip({
@@ -236,7 +237,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
         ids: { next: createId },
         engine: {
           transcribeWav: () => {
-            if (!ready) throw new Error('Download the speech model first. The audio is saved on this phone.');
+            if (!ready) throw new Error('Download a speech model in Settings first. The audio is saved on this phone.');
             return transcribeSamples(audio, prompt, chosen.id);
           },
         },
@@ -534,14 +535,17 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   }, []);
 
   const clock = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  const chrome = recordingChrome({ listening, bench });
 
   return (
-    <main className="page record-page" id="record-screen">
+    <main className={listening ? 'page record-page is-recording' : 'page record-page'} id="record-screen">
       <header className="page-head tight">
-        <button type="button" className="text-btn" onClick={() => { if (listeningRef.current) void finish(); go({ name: 'home' }); }}>‹ Notebook</button>
+        {chrome.showTools ? (
+          <button type="button" className="text-btn" onClick={() => { if (listeningRef.current) void finish(); go({ name: 'home' }); }}>‹ Notebook</button>
+        ) : null}
         <p className={listening ? 'eyebrow live-label' : 'eyebrow'}><i /> {listening ? 'Recording' : 'Ready'}</p>
         <h1>
-          {editingTitle ? (
+          {editingTitle && chrome.showTools ? (
             <input
               className="title-input"
               aria-label="Experiment title"
@@ -551,59 +555,79 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
               onBlur={() => void saveTitle(title)}
               onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
             />
-          ) : (
+          ) : chrome.showTools ? (
             <button type="button" className="title-tap" onClick={() => setEditingTitle(true)}>{title || 'Untitled entry'}</button>
+          ) : (
+            <span className="title-tap">{title || 'Untitled entry'}</span>
           )}
         </h1>
-        <p className="subhead">{subtitle(entryId, templateName, title)}</p>
+        {chrome.showTools ? <p className="subhead">{subtitle(entryId, templateName, title)}</p> : null}
       </header>
-      <p className="timer">{listening ? clock : '00:00'}</p>
-      <div className={listening ? 'wave live' : 'wave'} aria-hidden="true">
-        {levels.map((height, index) => <span key={index} style={listening ? { height } : undefined} />)}
-      </div>
+      <p className="timer" role="timer" aria-label={listening ? `Recording time ${clock}` : 'Recording time'}>{listening ? clock : '00:00'}</p>
+      {chrome.showTools ? (
+        <div className={listening ? 'wave live' : 'wave'} aria-hidden="true">
+          {levels.map((height, index) => <span key={index} style={listening ? { height } : undefined} />)}
+        </div>
+      ) : null}
       {chip ? <p className="command-chip" id="command-chip" role="status">{chip}</p> : null}
       {paused ? <p className="meta">Paused. Say resume to continue, or stop recording to finish.</p> : null}
-      {timers.filter((timer) => timer.status === 'running').map((timer) => (
+      {chrome.showTimers ? timers.filter((timer) => timer.status === 'running').map((timer) => (
         <p key={timer.id} className="timer-chip" id="minute-timer" role="timer">{timerReadout(timer, nowMs)}</p>
-      ))}
-      <p className="chip-label">Routing to</p>
-      <div className="chips scroll" role="toolbar" aria-label="Section">
-        {SECTIONS.map((name) => (
-          <button key={name} type="button" className={section === name ? 'chip on' : 'chip'} aria-pressed={section === name} onClick={() => void choose(name)}>
-            {LABELS[name]}
-          </button>
-        ))}
-      </div>
-      <AutosaveNote />
-      <p className="meta">{status}</p>
-      <section className="feed" aria-label="Live transcript">
-        <h2>Live transcript</h2>
-        {lines.length === 0 ? <p className="feed-target">Your words will land here.</p> : null}
-        {lines.map((line) => (
-          <p key={line.id} className={`feed-line ${line.section}`}>
-            <span>{line.section}</span>
-            {line.text}
-          </p>
-        ))}
-      </section>
-      <PhotoFigures photos={photos} section={section} onRemove={(id) => void removePhoto(id)} />
-      {(saved?.attachments ?? []).filter((file) => !file.addendum).map((file) => (
-        <p key={file.id} className="meta">{file.name}
-          <button type="button" className="text-btn" onClick={() => void removeFile(file.id)}>Remove {file.name}</button>
+      )) : null}
+      {chrome.showStep ? (
+        <p className="current-step" id="recording-step">
+          <span>Step {protocolSteps.length ? `${stepIndex + 1} of ${protocolSteps.length}` : ''}</span>
+          {protocolSteps[stepIndex]?.text || 'This entry has no protocol steps.'}
         </p>
-      ))}
-      <div className="row">
-        <label className="btn quiet file">Camera or library
-          <input id="entry-photo" type="file" accept="image/*" onChange={(event) => { void onPhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
-        </label>
-        <label className="btn quiet file">Attach file
-          <input id="entry-file" type="file" onChange={(event) => { void onFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
-        </label>
-        <button type="button" id="bench-toggle" className="btn quiet" onClick={() => { const next = !bench; benchRef.current = next; setBench(next); }}>Bench mode</button>
-      </div>
-      <label className="field"><span>Photo caption</span>
-        <input id="photo-caption" type="text" value={caption} placeholder="Type a caption, or tap here and speak" onChange={(event) => setCaption(event.target.value)} />
-      </label>
+      ) : null}
+      {chrome.showSectionPicker ? (
+        <>
+          <p className="chip-label">Section</p>
+          <div className="chips scroll" role="toolbar" aria-label="Section">
+            {SECTIONS.map((name) => (
+              <button key={name} type="button" className={section === name ? 'chip on' : 'chip'} aria-pressed={section === name} onClick={() => void choose(name)}>
+                {LABELS[name]}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : null}
+      {chrome.showAutosave ? <AutosaveNote /> : null}
+      {chrome.showTools ? <p className="meta">{status}</p> : null}
+      {chrome.showTranscript ? (
+        <section className="feed" aria-label="Live transcript">
+          <h2>Live transcript</h2>
+          {lines.length === 0 ? <p className="feed-target">Your words will land here.</p> : null}
+          {lines.map((line) => (
+            <p key={line.id} className={`feed-line ${line.section}`}>
+              <span>{LABELS[line.section as ElnSectionId] || line.section}</span>
+              {line.text}
+            </p>
+          ))}
+        </section>
+      ) : null}
+      {chrome.showTools ? (
+        <>
+          <PhotoFigures photos={photos} section={section} onRemove={(id) => void removePhoto(id)} />
+          {(saved?.attachments ?? []).filter((file) => !file.addendum).map((file) => (
+            <p key={file.id} className="meta">{file.name}
+              <button type="button" className="text-btn" onClick={() => void removeFile(file.id)}>Remove {file.name}</button>
+            </p>
+          ))}
+          <div className="row">
+            <label className="btn quiet file">Camera or library
+              <input id="entry-photo" type="file" accept="image/*" onChange={(event) => { void onPhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+            </label>
+            <label className="btn quiet file">Attach file
+              <input id="entry-file" type="file" onChange={(event) => { void onFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+            </label>
+            <button type="button" id="bench-toggle" className="btn quiet" onClick={() => { const next = !bench; benchRef.current = next; setBench(next); }}>Bench mode</button>
+          </div>
+          <label className="field"><span>Photo caption</span>
+            <input id="photo-caption" type="text" value={caption} placeholder="Type a caption, or tap here and speak" onChange={(event) => setCaption(event.target.value)} />
+          </label>
+        </>
+      ) : null}
       {bench ? (
         <section className="bench-screen" id="bench-mode">
           <p className="eyebrow">Bench mode {wake === 'on' ? '· screen awake' : wake === 'off' ? '· screen may sleep' : ''}</p>
@@ -613,19 +637,27 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
             <p key={timer.id} className="timer-chip">{timerReadout(timer, nowMs)}</p>
           ))}
           <h2>{protocolSteps[stepIndex]?.text || 'This entry has no protocol steps.'}</h2>
-          <p className="meta">{protocolSteps[stepIndex] ? `Step ${protocolSteps[stepIndex].number}. Speech in this step is saved as an adjustment.` : 'Open a template entry to walk its steps.'}</p>
-          <div className="row bench-actions">
-            <button type="button" className="btn quiet" onClick={() => { const label = moveStep(-1); if (label) { setChip(label); announce(`Step changed. ${label}`); } }}>Previous</button>
-            <button type="button" className="btn primary" onClick={() => { const label = moveStep(1); if (label) { setChip(label); announce(`Step changed. ${label}`); } }}>Done</button>
-          </div>
-          <button type="button" className="text-btn" onClick={() => { benchRef.current = false; setBench(false); }}>Leave bench mode</button>
+          {chrome.showTools ? <p className="meta">{protocolSteps[stepIndex] ? `Step ${protocolSteps[stepIndex].number}. Speech in this step is saved as an adjustment.` : 'Open a template entry to walk its steps.'}</p> : null}
+          {chrome.showTools ? (
+            <>
+              <div className="row bench-actions">
+                <button type="button" className="btn quiet" onClick={() => { const label = moveStep(-1); if (label) { setChip(label); announce(`Step changed. ${label}`); } }}>Previous</button>
+                <button type="button" className="btn primary" onClick={() => { const label = moveStep(1); if (label) { setChip(label); announce(`Step changed. ${label}`); } }}>Done</button>
+              </div>
+              <button type="button" className="text-btn" onClick={() => { benchRef.current = false; setBench(false); }}>Leave bench mode</button>
+            </>
+          ) : null}
         </section>
       ) : null}
-      <div className="record-dock">
-        <button type="button" id="record-toggle" className={listening ? 'record-go stop' : 'record-go'} aria-label={listening ? 'Stop' : 'Record'} onClick={toggle}>
-          {listening ? <span className="tab-record-square" /> : <span className="tab-record-dot" />}
-        </button>
-        <button type="button" id="record-sign" className="btn primary" disabled={listening || !hasContent} onClick={() => { if (sessionId) go({ name: 'review', id: sessionId }); }}>Sign</button>
+      <div className={listening ? 'record-dock recording' : 'record-dock'}>
+        {chrome.showRecord ? (
+          <button type="button" id="record-toggle" className={listening ? 'record-go stop' : 'record-go'} aria-label={listening ? 'Stop' : 'Record'} onClick={toggle}>
+            {listening ? <span className="tab-record-square" /> : <span className="tab-record-dot" />}
+          </button>
+        ) : null}
+        {chrome.showSign ? (
+          <button type="button" id="record-sign" className="btn primary" disabled={!hasContent} onClick={() => { if (sessionId) go({ name: 'review', id: sessionId }); }}>Sign</button>
+        ) : null}
       </div>
     </main>
   );

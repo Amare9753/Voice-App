@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createId } from '@core/domain/ids';
 import { parseTemplateDocument, templateSteps } from '@core/domain/pcrTemplate';
 import type { ProtocolTemplate } from '@core/domain/types';
+import { EMPTY_TEMPLATES, EMPTY_UPLOADS } from '@core/domain/presentation';
 import { offerUndo } from '../a11y';
 import { useNotebook } from '../notebook';
 import { readProtocolPdf } from '../protocol/readPdf';
@@ -63,10 +64,26 @@ export function Templates() {
         <p className="eyebrow">Protocols</p>
         <h1>Templates</h1>
       </header>
-      <label className="btn quiet file">
-        Upload protocol PDF
-        <input id="template-pdf" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(event) => void upload(event.target.files?.[0])} />
-      </label>
+      {templates.length === 0 ? (
+        <div className="empty-state">
+          <p>{EMPTY_TEMPLATES.message}</p>
+          <label className="btn primary file">{EMPTY_TEMPLATES.action}
+            <input id="template-pdf" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(event) => void upload(event.target.files?.[0])} />
+          </label>
+        </div>
+      ) : templates.every((template) => template.builtin) ? (
+        <div className="empty-state">
+          <p>{EMPTY_UPLOADS.message}</p>
+          <label className="btn primary file">{EMPTY_UPLOADS.action}
+            <input id="template-pdf" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(event) => void upload(event.target.files?.[0])} />
+          </label>
+        </div>
+      ) : (
+        <label className="btn quiet file">
+          Upload protocol PDF
+          <input id="template-pdf" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(event) => void upload(event.target.files?.[0])} />
+        </label>
+      )}
       {message ? <p className="banner warn">{message}</p> : null}
       <div className="lib">
         {templates.map((template) => (

@@ -7,7 +7,7 @@ There are two clients on the same notebook core:
 - **iPhone, no Mac and no Apple Developer account:** the web app in `web/`. Install it from Safari to the home screen. It is a PWA hosted on GitHub Pages.
 - **Android, or iOS with a Mac:** the Expo development build in the repository root.
 
-Notes, audio, and photos stay on the device. There is no analytics. The web app’s only third-party request is the speech-model download, and it runs only after you tap **Download tiny English model**. The native app’s only network call is its own model download.
+Notes, audio, and photos stay on the device. There is no analytics. The web app’s only third-party request is the speech-model download, and it runs only after you tap **Download** next to Faster (Tiny, 43 MB). The native app’s only network call is its own model download.
 
 ## Install on an iPhone
 
@@ -37,7 +37,7 @@ The service worker checks for a new version when you open the app on Wi-Fi, then
 
 1. Connect to Wi-Fi.
 2. Swipe Core Capture away in the app switcher so it is fully closed.
-3. Open the home-screen icon and leave it in the foreground for a few seconds. The footer should read `0.11.0`.
+3. Open the home-screen icon and leave it in the foreground for a few seconds. The footer should read `0.12.0`.
 4. If it still shows the old screen, close it again and open it once more.
 5. If that still fails, open https://amare9753.github.io/Voice-App/ in Safari, pull down to refresh, then reopen the home-screen icon. Removing and re-adding the icon does not erase the notebook, as long as you do not clear Safari website data for that site.
 

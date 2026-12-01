@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { notebookRow, type NotebookRow } from '@core/domain/notebookList';
+import { EMPTY_FILTER, EMPTY_NOTEBOOK } from '@core/domain/presentation';
 import type { ProtocolTemplate } from '@core/domain/types';
 import { offerUndo } from '../a11y';
+import { EmptyState, StatusBadge } from '../chrome';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
 import { startEntry } from './startEntry';
-
-const STATUS_LABEL = { draft: 'Draft', signed: 'Signed' } as const;
 
 export function NotebookHome() {
   const db = useNotebook();
@@ -105,9 +105,14 @@ export function NotebookHome() {
         <button type="button" className={draftOnly ? 'chip on' : 'chip'} aria-pressed={draftOnly} onClick={() => { setDraftOnly(!draftOnly); setSignedOnly(false); }}>Draft</button>
         <button type="button" className={signedOnly ? 'chip on' : 'chip'} aria-pressed={signedOnly} onClick={() => { setSignedOnly(!signedOnly); setDraftOnly(false); }}>Signed</button>
       </div>
-      <button type="button" className="btn primary" id="new-entry" onClick={() => setPicker(true)}>New entry</button>
-      {emptyNotebook ? <p className="empty">No entries yet. Tap New entry or start from a template.</p> : null}
-      {rows !== null && !emptyNotebook && projects.length === 0 ? <p className="empty">No entries match.</p> : null}
+      {emptyNotebook ? (
+        <EmptyState message={EMPTY_NOTEBOOK.message} action={EMPTY_NOTEBOOK.action} buttonId="new-entry" onAction={() => setPicker(true)} />
+      ) : (
+        <button type="button" className="btn primary" id="new-entry" onClick={() => setPicker(true)}>New entry</button>
+      )}
+      {rows !== null && !emptyNotebook && projects.length === 0 ? (
+        <EmptyState message={EMPTY_FILTER.message} action={EMPTY_FILTER.action} onAction={clearFilters} />
+      ) : null}
       {projects.map(([project, list]) => {
         const open = !closed[project];
         return (
@@ -123,10 +128,7 @@ export function NotebookHome() {
                 <span className="entry-id">{entry.entryId}</span>
                 <span className="entry-title">{entry.title}</span>
                 <span className="entry-meta">{entry.date} · {entry.template}</span>
-                <span className="badge-row">
-                  <span className={`badge ${entry.status}`}>{STATUS_LABEL[entry.status]}</span>
-                  {entry.status === 'signed' ? <span className="badge locked">Locked</span> : null}
-                </span>
+                <StatusBadge status={entry.status} />
               </button>
               {entry.status === 'draft' ? (
                 <button type="button" className="text-btn" onClick={() => void removeDraft(entry.sessionId, entry.title)}>Delete {entry.title}</button>

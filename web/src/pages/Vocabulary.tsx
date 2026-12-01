@@ -30,13 +30,13 @@ export function VocabularyPage() {
       <header className="mast">
         <span className="mark" aria-hidden="true" />
         <div>
-          <p className="kicker">Bias and spelling</p>
+          <p className="kicker">Words and spellings</p>
           <h1>Vocabulary</h1>
         </div>
       </header>
-      <p>These words are offered to on-device speech as a prompt when the model accepts one, and they suggest spellings after transcription. A record does not change until you accept a suggestion.</p>
-      <input type="text" value={spoken} onChange={(event) => setSpoken(event.target.value)} placeholder="Spoken form, e.g. etoh" />
-      <input type="text" value={canonical} onChange={(event) => setCanonical(event.target.value)} placeholder="Canonical form, e.g. ethanol" />
+      <p>These words help the on-phone speech model hear lab terms, and they suggest spellings. A note does not change until you accept a suggestion.</p>
+      <input type="text" value={spoken} onChange={(event) => setSpoken(event.target.value)} placeholder="Heard as, e.g. etoh" />
+      <input type="text" value={canonical} onChange={(event) => setCanonical(event.target.value)} placeholder="Write as, e.g. ethanol" />
       <div className="tags">
         {KINDS.map((item) => (
           <button key={item} type="button" className={item === kind ? 'on' : ''} onClick={() => setKind(item)}>{item}</button>

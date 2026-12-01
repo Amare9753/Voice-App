@@ -1,6 +1,6 @@
 import { env, pipeline } from '@huggingface/transformers';
 import { assertUserInitiatedNetwork } from '@core/domain/networkPolicy';
-import { speechModelById, DEFAULT_SPEECH_MODEL } from '@core/domain/speechModels';
+import { speechModelById, speechModelOption, DEFAULT_SPEECH_MODEL } from '@core/domain/speechModels';
 import { mapTimestampedChunks, type SpeechResult } from '@core/services/speech/mapResult';
 import { whisperModelAccess } from '@core/services/speech/whisperAccess';
 import { whisperGenerationOptions } from '@core/services/speech/whisperOptions';
@@ -43,11 +43,11 @@ export async function downloadWhisperModel(
   assertUserInitiatedNetwork('download-speech-model', userInitiated);
   const model = speechModelById(modelId);
   configureWhisperRuntime();
-  onProgress?.(`Downloading ${model.label} (${model.sizeLabel}) into this browser.`);
+  onProgress?.(`Downloading ${speechModelOption(model)} onto this phone.`);
   loadedRepo = model.repo;
   transcriber = loadModel(model.repo, onProgress);
   await transcriber;
-  onProgress?.(`${model.label} saved in this browser. Later transcriptions stay offline.`);
+  onProgress?.(`${speechModelOption(model)} is saved on this phone. Later transcription stays offline.`);
 }
 
 export async function deleteCachedSpeechModel(modelId: string): Promise<boolean> {
