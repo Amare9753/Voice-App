@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
+import { createId } from '@core/domain/ids';
 import { entryProject } from '@core/domain/notebookList';
+import { addAddendum } from '@core/domain/session';
+import { formatStamp } from '@core/domain/integrity';
 import type { SessionRecord } from '@core/domain/types';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
@@ -17,6 +20,9 @@ const INDEX = [
 export function EntryView({ id }: { id: string }) {
   const db = useNotebook();
   const [record, setRecord] = useState<SessionRecord | null>(null);
+  const [addendum, setAddendum] = useState('');
+  const [author, setAuthor] = useState('');
+  const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -28,6 +34,7 @@ export function EntryView({ id }: { id: string }) {
         return;
       }
       setRecord(loaded);
+      setAuthor(loaded.signedBy || '');
     })();
     return () => {
       active = false;
@@ -51,7 +58,10 @@ export function EntryView({ id }: { id: string }) {
         <button type="button" className="text-btn" onClick={() => go({ name: 'home' })}>Notebook</button>
         <div className="title-row">
           <h1>{record.title}</h1>
-          <span className={`badge ${record.status}`}>{signed ? 'Signed' : 'Draft'}</span>
+          <span className="badge-row">
+            <span className={`badge ${record.status}`}>{signed ? 'Signed' : 'Draft'}</span>
+            {signed ? <span className="badge locked">Locked</span> : null}
+          </span>
         </div>
       </header>
       <section className="meta-block" aria-label="Entry header">
@@ -130,13 +140,49 @@ export function EntryView({ id }: { id: string }) {
       ) : null}
 
       {signed ? (
+        <section className="sign-sheet" id="addendum">
+          <h2>Addenda</h2>
+          {(record.addenda ?? []).length === 0 ? <p className="meta">No addenda. The signed entry is unchanged.</p> : null}
+          {(record.addenda ?? []).map((item, index) => (
+            <article key={item.id}>
+              <p className="meta">Addendum {index + 1} · {item.author} · {formatStamp(item.signedAt, item.timeZone)}</p>
+              <p>{item.text}</p>
+            </article>
+          ))}
+          <label>
+            Addendum
+            <textarea id="addendum-text" value={addendum} onChange={(event) => setAddendum(event.target.value)} placeholder="What changed after signing" />
+          </label>
+          <label>
+            Signed by
+            <input id="addendum-author" type="text" value={author} onChange={(event) => setAuthor(event.target.value)} />
+          </label>
+          <button type="button" id="sign-addendum" className="btn primary" onClick={() => void saveAddendum()}>Sign addendum</button>
+          {message ? <p className="meta">{message}</p> : null}
+        </section>
+      ) : null}
+      {signed ? (
         <div className="signed-export" id="entry-actions">
-          <p className="meta">Signed by {record.signedBy}.</p>
+          <p className="meta">Signed by {record.signedBy}. Locked.</p>
           <button type="button" className="btn primary" onClick={() => go({ name: 'export', id: record.id })}>Export</button>
         </div>
       ) : null}
     </main>
   );
+
+  async function saveAddendum() {
+    if (!record) return;
+    try {
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const next = addAddendum(record, { id: createId(), text: addendum, author, now: new Date().toISOString(), timeZone });
+      await db.saveSession(next);
+      setRecord(next);
+      setAddendum('');
+      setMessage('Addendum signed. The original entry is unchanged.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not sign the addendum.');
+    }
+  }
 }
 
 function Meta({ label, value }: { label: string; value: string }) {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createId } from '@core/domain/ids';
+import { verifyEntryFile, type VerificationResult } from '@core/domain/integrity';
 import { createEmptySession } from '@core/domain/session';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
@@ -9,11 +10,24 @@ type Theme = 'light' | 'dark';
 export function SettingsPage() {
   const db = useNotebook();
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'));
+  const [check, setCheck] = useState<VerificationResult | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('voice-theme', theme);
   }, [theme]);
+
+  async function verify(file: File | undefined) {
+    if (!file) return;
+    setCheck(null);
+    setCheckError(null);
+    try {
+      setCheck(await verifyEntryFile(await file.text()));
+    } catch (error) {
+      setCheckError(error instanceof Error ? error.message : 'That file could not be checked.');
+    }
+  }
 
   async function blank() {
     const record = createEmptySession({ id: createId(), title: 'Bench note', now: new Date().toISOString() });
@@ -49,7 +63,21 @@ export function SettingsPage() {
           <i />
         </button>
       </section>
-      <p className="fine">Version 0.7.1. Stays on this phone.</p>
+      <section className="settings-group" id="verify-file">
+        <h2>Verify a file</h2>
+        <p className="meta">Pick an exported JSON record. The check stays on this phone.</p>
+        <label className="btn quiet file">
+          Choose JSON
+          <input id="verify-json" type="file" accept="application/json,.json" onChange={(event) => void verify(event.target.files?.[0])} />
+        </label>
+        {check ? (
+          <p id="verify-result" className={check.match ? 'banner info' : 'banner warn'}>
+            {check.match ? 'Match' : 'Mismatch'} · {check.entryId || 'Entry'} · {check.computed.slice(0, 12)}
+          </p>
+        ) : null}
+        {checkError ? <p className="banner warn">{checkError}</p> : null}
+      </section>
+      <p className="fine">Version 0.8.0. Stays on this phone.</p>
     </main>
   );
 }

@@ -28,6 +28,7 @@ interface SessionRow {
   protocol_json: string | null;
   modifications_json: string | null;
   eln_json: string | null;
+  integrity_json: string | null;
 }
 
 interface UtteranceRow {
@@ -105,6 +106,7 @@ export class SessionRepository {
     await addColumn(this.db, 'sessions', 'modifications_json', 'TEXT');
     await addColumn(this.db, 'protocols', 'numbering', "TEXT DEFAULT 'detected'");
     await addColumn(this.db, 'sessions', 'eln_json', 'TEXT');
+    await addColumn(this.db, 'sessions', 'integrity_json', 'TEXT');
   }
 
   async listSessions(): Promise<SessionSummary[]> {
@@ -138,6 +140,8 @@ export class SessionRepository {
       'SELECT * FROM commands WHERE session_id = ? ORDER BY occurred_at ASC',
       [id],
     );
+    const eln = parseJson<ElnEntry>(row.eln_json);
+    const integrity = parseJson<{ contentHash?: string | null; signedTimeZone?: string | null; addenda?: SessionRecord['addenda'] }>(row.integrity_json);
     return {
       id: row.id,
       title: row.title,
@@ -147,12 +151,15 @@ export class SessionRepository {
       signedAt: row.signed_at,
       signedBy: row.signed_by,
       signOffStatement: row.sign_off_statement,
+      signedTimeZone: integrity?.signedTimeZone ?? eln?.signedTimeZone ?? null,
+      contentHash: integrity?.contentHash ?? eln?.contentHash ?? null,
+      addenda: integrity?.addenda ?? eln?.addenda ?? [],
       activeSection: (row.active_section as SectionId | null) ?? null,
       sectionLockSource: (row.section_lock_source as SectionLockSource | null) ?? null,
       recordingMode: row.recording_mode,
       protocol: parseJson<ProtocolSnapshot>(row.protocol_json),
       modifications: parseJson<StepModification[]>(row.modifications_json) ?? [],
-      eln: parseJson<ElnEntry>(row.eln_json),
+      eln,
       utterances: utterances.map(mapUtterance),
       photos: photos.map((photo) => mapPhoto(photo, suggestions.filter((item) => item.photo_id === photo.id))),
       timers: timers.map(mapTimer),
@@ -165,8 +172,8 @@ export class SessionRepository {
       await this.db.run(
         `INSERT INTO sessions (
            id, title, created_at, updated_at, status, signed_at, signed_by, sign_off_statement,
-           active_section, section_lock_source, recording_mode, protocol_json, modifications_json, eln_json
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           active_section, section_lock_source, recording_mode, protocol_json, modifications_json, eln_json, integrity_json
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            title = excluded.title,
            updated_at = excluded.updated_at,
@@ -179,7 +186,8 @@ export class SessionRepository {
            recording_mode = excluded.recording_mode,
            protocol_json = excluded.protocol_json,
            modifications_json = excluded.modifications_json,
-           eln_json = excluded.eln_json`,
+           eln_json = excluded.eln_json,
+           integrity_json = excluded.integrity_json`,
         [
           record.id,
           record.title,
@@ -195,6 +203,11 @@ export class SessionRepository {
           record.protocol ? JSON.stringify(record.protocol) : null,
           JSON.stringify(record.modifications ?? []),
           record.eln ? JSON.stringify(record.eln) : null,
+          JSON.stringify({
+            contentHash: record.contentHash ?? null,
+            signedTimeZone: record.signedTimeZone ?? null,
+            addenda: record.addenda ?? [],
+          }),
         ],
       );
       await this.db.run('DELETE FROM commands WHERE session_id = ?', [record.id]);

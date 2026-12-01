@@ -59,6 +59,9 @@ export class NotebookDb {
       protocol: record.protocol ?? null,
       modifications: record.modifications ?? [],
       eln: record.eln ?? null,
+      contentHash: record.contentHash ?? record.eln?.contentHash ?? null,
+      signedTimeZone: record.signedTimeZone ?? record.eln?.signedTimeZone ?? null,
+      addenda: record.addenda ?? record.eln?.addenda ?? [],
     };
   }
 

@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   recording_mode TEXT NOT NULL,
   protocol_json TEXT,
   modifications_json TEXT,
-  eln_json TEXT
+  eln_json TEXT,
+  integrity_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS protocols (

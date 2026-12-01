@@ -197,7 +197,8 @@ describe('ELN keyword routing and deviations', () => {
     expect(markdown).toContain('• Template DNA');
     expect(markdown).toContain('Place on ice.');
     expect(markdown).toContain('Annealing');
-    expect(markdown).toContain('Witnessed/Reviewed by');
+    expect(markdown).toContain('Witnessed by:');
+    expect(markdown).toContain('I confirm this entry is accurate and complete.');
     expect(markdown).toContain('Recorded in Voice-App');
     expect(markdown).not.toContain('Source utterance');
     expect(markdown).not.toContain('2026-11-30T');
@@ -221,7 +222,10 @@ describe('ELN keyword routing and deviations', () => {
     expect(pdf).not.toContain('Protocol deviations');
     expect(pdf).not.toContain('Deviation');
     expect(pdf).toContain('Page 1 of');
-    expect(pdf).toContain('Recorded in Voice-App');
+    expect(pdf).toContain('I confirm this entry is accurate and complete.');
+    expect(pdf).toContain('SHA-256');
+    expect(pdf).toContain('Appendix. Audit');
+    expect(pdf).toContain('Witnessed by:');
     expect(pdf).toContain('Annealing');
     expect(pdf).toContain('0.1–1 µg');
     expect(pdf).toContain('10×');
@@ -230,8 +234,7 @@ describe('ELN keyword routing and deviations', () => {
     expect(pdf).toContain('30 s – 1 min');
     expect(pdf).toContain('—');
     expect(pdf).toContain('•');
-    expect(pdf).not.toContain('2026-11-30T');
-    expect(pdf).not.toContain('Source utterance');
+    expect(pdf).toContain('Source utterance');
     expect(pdf).not.toContain('->');
   });
 });
