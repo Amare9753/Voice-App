@@ -4,6 +4,10 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { App } from './App';
 import './styles.css';
+import './design.css';
+
+const savedTheme = localStorage.getItem('voice-theme');
+document.documentElement.dataset.theme = savedTheme === 'dark' ? 'dark' : 'light';
 
 const globalScope = globalThis as typeof globalThis & { Buffer?: typeof Buffer };
 if (!globalScope.Buffer) globalScope.Buffer = Buffer;

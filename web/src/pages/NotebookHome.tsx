@@ -1,0 +1,123 @@
+import { useEffect, useMemo, useState } from 'react';
+import { notebookRow, type NotebookRow } from '@core/domain/notebookList';
+import { useNotebook } from '../notebook';
+import { go } from '../route';
+
+const STATUS_LABEL = { draft: 'Draft', signed: 'Signed' } as const;
+
+export function NotebookHome() {
+  const db = useNotebook();
+  const [rows, setRows] = useState<NotebookRow[] | null>(null);
+  const [query, setQuery] = useState('');
+  const [week, setWeek] = useState(false);
+  const [template, setTemplate] = useState<string | null>(null);
+  const [draftOnly, setDraftOnly] = useState(false);
+  const [signedOnly, setSignedOnly] = useState(false);
+  const [closed, setClosed] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const summaries = await db.listSessions();
+      const records = (await Promise.all(summaries.map((item) => db.getSession(item.id)))).filter((item) => item !== null);
+      if (!active) return;
+      setRows(records.map((record) => notebookRow(record)));
+    })();
+    return () => {
+      active = false;
+    };
+  }, [db]);
+
+  const templates = useMemo(() => [...new Set((rows ?? []).map((row) => row.template))].sort(), [rows]);
+  const weekStart = useMemo(() => {
+    const today = new Date();
+    today.setUTCDate(today.getUTCDate() - 6);
+    return today.toISOString().slice(0, 10);
+  }, []);
+
+  const entries = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return (rows ?? []).filter((entry) => {
+      if (week && entry.iso < weekStart) return false;
+      if (template && entry.template !== template) return false;
+      if (draftOnly && entry.status !== 'draft') return false;
+      if (signedOnly && entry.status !== 'signed') return false;
+      if (!needle) return true;
+      return [entry.entryId, entry.title, entry.project, entry.template].join(' ').toLowerCase().includes(needle);
+    });
+  }, [rows, query, week, weekStart, template, draftOnly, signedOnly]);
+
+  const projects = groupByProject(entries);
+  const filtersOn = week || template !== null || draftOnly || signedOnly;
+  const emptyNotebook = rows !== null && rows.length === 0;
+
+  function clearFilters() {
+    setWeek(false);
+    setTemplate(null);
+    setDraftOnly(false);
+    setSignedOnly(false);
+  }
+
+  return (
+    <main className="page" id="notebook">
+      <header className="page-head">
+        <p className="eyebrow">On this phone</p>
+        <h1>Notebook</h1>
+      </header>
+      <label className="search">
+        <span className="sr">Search entries</span>
+        <input type="text" value={query} placeholder="Search entries" onChange={(event) => setQuery(event.target.value)} />
+      </label>
+      <div className="chips" role="toolbar" aria-label="Filters">
+        <button type="button" className={filtersOn ? 'chip' : 'chip on'} onClick={clearFilters}>All</button>
+        <button type="button" className={week ? 'chip on' : 'chip'} onClick={() => setWeek(!week)}>This week</button>
+        {templates.map((name) => (
+          <button key={name} type="button" className={template === name ? 'chip on' : 'chip'} onClick={() => setTemplate(template === name ? null : name)}>{shortTemplate(name)}</button>
+        ))}
+        <button type="button" className={draftOnly ? 'chip on' : 'chip'} onClick={() => { setDraftOnly(!draftOnly); setSignedOnly(false); }}>Draft</button>
+        <button type="button" className={signedOnly ? 'chip on' : 'chip'} onClick={() => { setSignedOnly(!signedOnly); setDraftOnly(false); }}>Signed</button>
+      </div>
+      {emptyNotebook ? <p className="empty">No entries yet. Tap Record or start from a template.</p> : null}
+      {rows !== null && !emptyNotebook && projects.length === 0 ? <p className="empty">No entries match.</p> : null}
+      {projects.map(([project, list]) => {
+        const open = !closed[project];
+        return (
+          <section key={project} className="project">
+            <button type="button" className="project-toggle" aria-expanded={open} onClick={() => setClosed({ ...closed, [project]: open })}>
+              <span>{project}</span>
+              <span className="project-count">{list.length}</span>
+              <i className={open ? 'chevron open' : 'chevron'} />
+            </button>
+            {open ? list.map((entry) => (
+              <button key={entry.sessionId} type="button" className="entry-row" onClick={() => go({ name: 'entry', id: entry.sessionId, phase: 'review' })}>
+                <span className="entry-id">{entry.entryId}</span>
+                <span className="entry-title">{entry.title}</span>
+                <span className="entry-meta">{entry.date} · {entry.template}</span>
+                <span className={`badge ${entry.status}`}>{STATUS_LABEL[entry.status]}</span>
+              </button>
+            )) : null}
+          </section>
+        );
+      })}
+    </main>
+  );
+}
+
+function shortTemplate(name: string): string {
+  if (/polymerase chain reaction|\bpcr\b/i.test(name)) return 'PCR';
+  return name.length > 22 ? `${name.slice(0, 21)}…` : name;
+}
+
+function groupByProject(entries: NotebookRow[]): Array<[string, NotebookRow[]]> {
+  const order: string[] = [];
+  const groups = new Map<string, NotebookRow[]>();
+  for (const entry of entries) {
+    const list = groups.get(entry.project);
+    if (list) list.push(entry);
+    else {
+      order.push(entry.project);
+      groups.set(entry.project, [entry]);
+    }
+  }
+  return order.map((project) => [project, groups.get(project) ?? []]);
+}
