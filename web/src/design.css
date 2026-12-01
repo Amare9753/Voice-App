@@ -207,6 +207,9 @@
   line-height: 1.2;
 }
 .badge.signed { background: var(--signed-bg); color: var(--signed); }
+.badge.locked { background: var(--ink); color: var(--surface); }
+.badge-row { display: flex; gap: 6px; align-items: center; grid-column: 2; grid-row: 1 / span 3; justify-self: end; align-self: center; }
+.entry-row .badge { grid-column: auto; grid-row: auto; }
 .badge.witnessed { background: var(--witness-bg); color: var(--witness); }
 .empty { color: var(--muted); }
 

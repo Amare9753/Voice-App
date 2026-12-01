@@ -46,7 +46,7 @@ export function Home() {
           <span className="meta">{session.status === 'signed' ? 'Signed' : 'Draft'} · {session.utteranceCount} notes</span>
         </button>
       ))}
-      <p className="version">0.7.1 · stays on this phone</p>
+      <p className="version">0.8.0 · stays on this phone</p>
     </main>
   );
 }

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { sealSignedEntry } from '@core/domain/integrity';
 import { signOff, signOffBlockers } from '@core/domain/session';
+import { ENTRY_MEANING_STATEMENT } from '@core/domain/types';
 import type { SessionRecord } from '@core/domain/types';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
@@ -42,7 +44,9 @@ export function GuidedReview({ id }: { id: string }) {
       return;
     }
     try {
-      const next = signOff(record, { name, now: new Date().toISOString() });
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const signed = signOff(record, { name, now: new Date().toISOString(), statement: ENTRY_MEANING_STATEMENT, timeZone });
+      const next = await sealSignedEntry(signed);
       await db.setSetting('researcherName', name.trim());
       await db.saveSession(next);
       go({ name: 'export', id: next.id });

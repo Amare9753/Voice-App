@@ -37,7 +37,7 @@ The service worker checks for a new version when you open the app on Wi-Fi, then
 
 1. Connect to Wi-Fi.
 2. Swipe Core Capture away in the app switcher so it is fully closed.
-3. Open the home-screen icon and leave it in the foreground for a few seconds. The footer should read `0.7.1`.
+3. Open the home-screen icon and leave it in the foreground for a few seconds. The footer should read `0.8.0`.
 4. If it still shows the old screen, close it again and open it once more.
 5. If that still fails, open https://amare9753.github.io/Voice-App/ in Safari, pull down to refresh, then reopen the home-screen icon. Removing and re-adding the icon does not erase the notebook, as long as you do not clear Safari website data for that site.
 

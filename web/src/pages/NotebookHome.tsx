@@ -99,7 +99,10 @@ export function NotebookHome() {
                 <span className="entry-id">{entry.entryId}</span>
                 <span className="entry-title">{entry.title}</span>
                 <span className="entry-meta">{entry.date} · {entry.template}</span>
-                <span className={`badge ${entry.status}`}>{STATUS_LABEL[entry.status]}</span>
+                <span className="badge-row">
+                  <span className={`badge ${entry.status}`}>{STATUS_LABEL[entry.status]}</span>
+                  {entry.status === 'signed' ? <span className="badge locked">Locked</span> : null}
+                </span>
               </button>
             )) : null}
           </section>

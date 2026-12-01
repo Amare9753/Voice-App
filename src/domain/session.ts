@@ -17,7 +17,7 @@ import type {
   TimerEvent,
   Utterance,
 } from './types';
-import { SIGN_OFF_STATEMENT } from './types';
+import { ENTRY_MEANING_STATEMENT, SIGN_OFF_STATEMENT, type EntryAddendum } from './types';
 
 export class SignedRecordError extends Error {
   constructor() {
@@ -41,7 +41,10 @@ export function createEmptySession(input: { id: string; title: string; now: stri
     status: 'draft',
     signedAt: null,
     signedBy: null,
+    signedTimeZone: null,
     signOffStatement: null,
+    contentHash: null,
+    addenda: [],
     activeSection: null,
     sectionLockSource: null,
     recordingMode: 'push-to-talk',
@@ -499,33 +502,78 @@ export function reconcileTimers(record: SessionRecord, now: string): SessionReco
 
 export function signOff(
   record: SessionRecord,
-  input: { name: string; now: string; statement?: string },
+  input: { name: string; now: string; statement?: string; timeZone?: string },
 ): SessionRecord {
   if (record.status === 'signed') return record;
   const name = input.name.trim();
   if (!name) throw new SignOffError('Enter your name to sign the record.');
   const blockers = signOffBlockers(record);
   if (blockers.length > 0) throw new SignOffError(blockers[0]);
-  return {
+  const signedTimeZone = input.timeZone?.trim() || 'UTC';
+  const next: SessionRecord = {
     ...record,
     status: 'signed',
     signedAt: input.now,
     signedBy: name,
+    signedTimeZone,
     signOffStatement: input.statement?.trim() || SIGN_OFF_STATEMENT,
+    contentHash: null,
+    addenda: [],
     updatedAt: input.now,
+  };
+  return syncIntegrity(next);
+}
+
+export function addAddendum(
+  record: SessionRecord,
+  input: { id: string; text: string; author: string; now: string; timeZone?: string },
+): SessionRecord {
+  if (record.status !== 'signed') throw new SignOffError('Sign the entry before adding an addendum.');
+  const text = input.text.trim();
+  if (!text) throw new SignOffError('Write the addendum before signing it.');
+  const author = input.author.trim();
+  if (!author) throw new SignOffError('Enter your name to sign the addendum.');
+  const addendum: EntryAddendum = {
+    id: input.id,
+    text,
+    author,
+    signedAt: input.now,
+    timeZone: input.timeZone?.trim() || record.signedTimeZone || 'UTC',
+    statement: ENTRY_MEANING_STATEMENT,
+  };
+  return syncIntegrity({
+    ...record,
+    addenda: [...(record.addenda ?? []), addendum],
+    updatedAt: input.now,
+  });
+}
+
+function syncIntegrity(record: SessionRecord): SessionRecord {
+  if (!record.eln) return record;
+  return {
+    ...record,
+    eln: {
+      ...record.eln,
+      contentHash: record.contentHash,
+      signedTimeZone: record.signedTimeZone,
+      addenda: record.addenda ?? [],
+    },
   };
 }
 
 export function reopenSession(record: SessionRecord, now: string): SessionRecord {
   if (record.status === 'draft') return record;
-  return {
+  return syncIntegrity({
     ...record,
     status: 'draft',
     signedAt: null,
     signedBy: null,
+    signedTimeZone: null,
     signOffStatement: null,
+    contentHash: null,
+    addenda: [],
     updatedAt: now,
-  };
+  });
 }
 
 export function signOffBlockers(record: SessionRecord): string[] {

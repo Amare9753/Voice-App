@@ -2,8 +2,11 @@ import fontkit from '@pdf-lib/fontkit';
 import { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from 'docx';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { adjustmentLabel, calendarDate, capitalizeFirstLetter } from '../domain/eln';
-import type { ElnBlock, ElnDeviation, MaterialGroup, ProtocolTable, SessionRecord } from '../domain/types';
+import { canonicalEntryJson, formatStamp, shortFingerprint } from '../domain/integrity';
+import { ENTRY_MEANING_STATEMENT, type ElnBlock, type ElnDeviation, type EntryAddendum, type MaterialGroup, type ProtocolTable, type SessionRecord } from '../domain/types';
+import { auditLines } from './documents';
 import { assertSigned } from './gate';
+import { applyPdfA } from './pdfa';
 import { toPdfSafeText } from './pdfSafe';
 
 export interface ElnEntryView {
@@ -23,6 +26,12 @@ export interface ElnEntryView {
   results: string[];
   conclusion: string[];
   signOffDate: string;
+  createdStamp: string;
+  signedStamp: string;
+  meaning: string;
+  fingerprint: string;
+  shortFingerprint: string;
+  addenda: EntryAddendum[];
 }
 
 export function elnEntryView(record: SessionRecord): ElnEntryView {
@@ -51,6 +60,12 @@ export function elnEntryView(record: SessionRecord): ElnEntryView {
     results: texts(entry.blocks, 'results'),
     conclusion: texts(entry.blocks, 'conclusion'),
     signOffDate: calendarDate(record.signedAt ?? entry.recordedOn),
+    createdStamp: formatStamp(record.createdAt, record.signedTimeZone),
+    signedStamp: formatStamp(record.signedAt, record.signedTimeZone),
+    meaning: record.signOffStatement?.includes('accurate and complete') ? record.signOffStatement : ENTRY_MEANING_STATEMENT,
+    fingerprint: record.contentHash ?? '',
+    shortFingerprint: shortFingerprint(record.contentHash),
+    addenda: record.addenda ?? [],
   };
 }
 
@@ -95,10 +110,12 @@ export function renderElnEntryMarkdown(record: SessionRecord): string {
     '## Sign-off',
     '',
     `Performed by: ${view.author}`,
-    'Signature: ______________________________',
-    `Date: ${view.signOffDate}`,
+    `Created: ${view.createdStamp}`,
+    `Signed: ${view.signedStamp}`,
+    view.meaning,
+    view.fingerprint ? `SHA-256: ${view.fingerprint}` : 'SHA-256: not recorded',
     '',
-    'Witnessed/Reviewed by: ______________________________',
+    'Witnessed by: ____________________  Date: ____________________',
     'Signature: ______________________________',
     'Date: ______________________________',
     '',
@@ -111,7 +128,14 @@ export function renderElnEntryMarkdown(record: SessionRecord): string {
 
 export function renderElnEntryJson(record: SessionRecord): string {
   const view = elnEntryView(record);
-  return `${JSON.stringify({ schema: 'core-capture.eln-entry.v1', schemaVersion: '1.0.0', generator: 'Core Capture', entry: view }, null, 2)}\n`;
+  return `${JSON.stringify({
+    schema: 'core-capture.eln-entry.v1',
+    schemaVersion: '1.1.0',
+    generator: 'Voice-App',
+    contentHash: view.fingerprint,
+    canonical: JSON.parse(canonicalEntryJson(record)) as unknown,
+    entry: view,
+  }, null, 2)}\n`;
 }
 
 export async function renderElnEntryDocx(record: SessionRecord): Promise<Uint8Array> {
@@ -156,11 +180,11 @@ export async function renderElnEntryDocx(record: SessionRecord): Promise<Uint8Ar
   children.push(
     new Paragraph({ text: 'Sign-off', heading: HeadingLevel.HEADING_1 }),
     new Paragraph({ text: `Performed by: ${view.author}` }),
-    new Paragraph({ text: 'Signature: ______________________________' }),
-    new Paragraph({ text: `Date: ${view.signOffDate}` }),
-    new Paragraph({ text: 'Witnessed/Reviewed by: ______________________________' }),
-    new Paragraph({ text: 'Signature: ______________________________' }),
-    new Paragraph({ text: 'Date: ______________________________' }),
+    new Paragraph({ text: `Created: ${view.createdStamp}` }),
+    new Paragraph({ text: `Signed: ${view.signedStamp}` }),
+    new Paragraph({ text: view.meaning }),
+    new Paragraph({ text: view.fingerprint ? `SHA-256: ${view.fingerprint}` : 'SHA-256: not recorded' }),
+    new Paragraph({ text: 'Witnessed by: ____________________  Date: ____________________' }),
     new Paragraph({ text: 'Recorded in Voice-App' }),
   );
   const buffer = await Packer.toBuffer(new Document({ sections: [{ children }] }));
@@ -205,6 +229,8 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
     ['Experiment title', view.title],
     ['Date', view.date],
     ['Author', view.author],
+    ['Created', view.createdStamp],
+    ['Signed', view.signedStamp],
     ['Protocol reference', view.protocolReference],
     ['Page', 'Page 1 of 1'],
   ];
@@ -291,15 +317,34 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
   for (const text of view.conclusion) draw(text, 11, font);
   section('Sign-off');
   draw(`Performed by: ${view.author}`, 11, font, ink, 1);
-  draw('Signature: ______________________________', 11, font, ink, 1);
-  draw(`Date: ${view.signOffDate}`, 11, font, ink, 6);
-  draw('Witnessed/Reviewed by: ______________________________', 11, font, ink, 1);
-  draw('Signature: ______________________________', 11, font, ink, 1);
-  draw('Date: ______________________________', 11, font);
+  draw(`Created: ${view.createdStamp}`, 11, font, ink, 1);
+  draw(`Signed: ${view.signedStamp}`, 11, font, ink, 1);
+  draw(view.meaning, 11, italic, ink, 4);
+  draw(view.fingerprint ? `SHA-256: ${view.fingerprint}` : 'SHA-256: not recorded', 9, font, grey, 6);
+  draw('Witnessed by: ____________________    Date: ____________________', 11, font, ink, 8);
+  for (const [index, addendum] of view.addenda.entries()) {
+    section(`Addendum ${index + 1}`);
+    draw(`${addendum.author} · ${formatStamp(addendum.signedAt, addendum.timeZone)}`, 10, italic, grey, 2);
+    draw(addendum.text, 11, font, ink, 1);
+    draw(addendum.statement, 10, italic, grey, 2);
+  }
+  page = doc.addPage([pageWidth, pageHeight]);
+  pages.push(page);
+  y = contentTop(pages.length - 1);
+  section('Appendix. Audit');
+  for (const item of auditLines(record, { includeAudio: false })) {
+    if (item.kind === 'blank') {
+      y -= 6;
+      continue;
+    }
+    if (item.kind === 'title') draw(item.text, 16, bold, ink, 6);
+    else if (item.kind === 'heading') draw(item.text, 12, bold, ink, 3);
+    else if (item.kind === 'meta') draw(item.text, 9, italic, grey, 1);
+    else draw(item.text, 10, font, ink, 2);
+  }
 
   const total = pages.length;
   pages.forEach((item, index) => stamp(item, index, total));
-  return doc.save();
 
   function drawTable(table: ProtocolTable) {
     const widths = [0.36, 0.22, 0.24, 0.18].map((share) => contentWidth() * share);
@@ -343,7 +388,7 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
         rowY -= Math.max(valueLines.length, 1) * 12 + 2;
       }
     } else {
-      const running = `${view.entryId}  ·  ${view.title}  ·  Page ${index + 1} of ${count}`;
+      const running = `${view.entryId}  ·  ${view.title}`;
       item.drawText(encode(running, font), { x: margin, y: top - 12, size: 9, font, color: ink });
       item.drawLine({
         start: { x: margin, y: top - 18 },
@@ -352,9 +397,21 @@ export async function renderElnEntryPdf(record: SessionRecord): Promise<Uint8Arr
         color: line,
       });
     }
-    const footer = `${view.entryId}    ${index + 1}    Recorded in Voice-App`;
-    item.drawText(footer, { x: margin, y: 28, size: 8, font, color: grey });
+    const fingerprint = view.shortFingerprint ? `  ·  ${view.shortFingerprint}` : '';
+    const footer = `${view.entryId}${fingerprint}  ·  Page ${index + 1} of ${count}`;
+    item.drawText(encode(footer, font), { x: margin, y: 28, size: 8, font, color: grey });
   }
+
+  const created = new Date(record.createdAt);
+  const signed = new Date(record.signedAt ?? record.createdAt);
+  await applyPdfA(doc, {
+    title: view.title,
+    author: view.author,
+    entryId: view.entryId,
+    created: Number.isNaN(created.getTime()) ? new Date() : created,
+    signed: Number.isNaN(signed.getTime()) ? new Date() : signed,
+  });
+  return doc.save({ useObjectStreams: false });
 }
 
 const regularFontUrl = new URL('./fonts/LiberationSerif-Regular.ttf', import.meta.url);

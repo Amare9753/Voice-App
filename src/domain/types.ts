@@ -125,7 +125,10 @@ export interface Session {
   status: 'draft' | 'signed';
   signedAt: string | null;
   signedBy: string | null;
+  signedTimeZone: string | null;
   signOffStatement: string | null;
+  contentHash: string | null;
+  addenda: EntryAddendum[];
   activeSection: SectionId | null;
   sectionLockSource: SectionLockSource | null;
   recordingMode: RecordingMode;
@@ -228,6 +231,15 @@ export interface ElnDeviation {
   materialItem: string | null;
 }
 
+export interface EntryAddendum {
+  id: string;
+  text: string;
+  author: string;
+  signedAt: string;
+  timeZone: string;
+  statement: string;
+}
+
 export interface ElnEntry {
   entryId: string;
   project: string;
@@ -244,6 +256,9 @@ export interface ElnEntry {
   footnotes: string[];
   blocks: ElnBlock[];
   deviations: ElnDeviation[];
+  contentHash?: string | null;
+  signedTimeZone?: string | null;
+  addenda?: EntryAddendum[];
 }
 
 export interface SessionRecord extends Session {
@@ -269,6 +284,8 @@ export const LOW_CONFIDENCE_THRESHOLD = 0.75;
 
 export const SIGN_OFF_STATEMENT =
   'I am the author of this record. I reviewed the transcript, section tags, and suggestions. Export uses my text. Suggestions I did not accept are not part of the record.';
+
+export const ENTRY_MEANING_STATEMENT = 'I confirm this entry is accurate and complete.';
 
 export const SECTION_LABELS: Record<SectionId, string> = {
   observation: 'Observation',
