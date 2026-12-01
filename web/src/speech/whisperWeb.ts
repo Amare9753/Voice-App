@@ -1,10 +1,11 @@
 import { env, pipeline } from '@huggingface/transformers';
 import { assertUserInitiatedNetwork } from '@core/domain/networkPolicy';
+import { speechModelById, DEFAULT_SPEECH_MODEL } from '@core/domain/speechModels';
 import { mapTimestampedChunks, type SpeechResult } from '@core/services/speech/mapResult';
 import { whisperModelAccess } from '@core/services/speech/whisperAccess';
 import { whisperGenerationOptions } from '@core/services/speech/whisperOptions';
 
-export const WHISPER_MODEL = 'Xenova/whisper-tiny.en';
+export const WHISPER_MODEL = DEFAULT_SPEECH_MODEL.repo;
 
 type AsrOutput = {
   text: string;
@@ -16,6 +17,7 @@ type Asr = ((audio: Float32Array, options?: Record<string, unknown>) => Promise<
 };
 
 let transcriber: Promise<Asr> | null = null;
+let loadedRepo: string | null = null;
 
 export function configureWhisperRuntime(): void {
   const access = whisperModelAccess();
@@ -36,41 +38,53 @@ export function configureWhisperRuntime(): void {
 export async function downloadWhisperModel(
   userInitiated: boolean,
   onProgress?: (message: string) => void,
+  modelId = DEFAULT_SPEECH_MODEL.id,
 ): Promise<void> {
   assertUserInitiatedNetwork('download-speech-model', userInitiated);
+  const model = speechModelById(modelId);
   configureWhisperRuntime();
-  onProgress?.('Downloading the English tiny model into this browser.');
-  transcriber = pipeline('automatic-speech-recognition', WHISPER_MODEL, {
-    dtype: 'q8',
-    device: 'wasm',
-    progress_callback: (event: { status?: string; file?: string; progress?: number }) => {
-      if (!onProgress) return;
-      const file = event.file ? ` ${event.file}` : '';
-      const progress = typeof event.progress === 'number' ? ` ${Math.round(event.progress)}%` : '';
-      onProgress(`${event.status ?? 'working'}${file}${progress}`);
-    },
-  }) as Promise<Asr>;
+  onProgress?.(`Downloading ${model.label} (${model.sizeLabel}) into this browser.`);
+  loadedRepo = model.repo;
+  transcriber = loadModel(model.repo, onProgress);
   await transcriber;
-  onProgress?.('Model saved in this browser. Later transcriptions stay offline.');
+  onProgress?.(`${model.label} saved in this browser. Later transcriptions stay offline.`);
 }
 
-export async function transcribeSamples(samples: Float32Array, prompt: string): Promise<SpeechResult> {
+export async function deleteCachedSpeechModel(modelId: string): Promise<boolean> {
+  const model = speechModelById(modelId);
+  if (loadedRepo === model.repo) {
+    transcriber = null;
+    loadedRepo = null;
+  }
+  if (typeof caches === 'undefined') return false;
+  const names = await caches.keys();
+  let removed = false;
+  for (const name of names) {
+    const cache = await caches.open(name);
+    for (const request of await cache.keys()) {
+      if (!request.url.includes(model.repo)) continue;
+      removed = await cache.delete(request) || removed;
+    }
+  }
+  return removed;
+}
+
+export async function transcribeSamples(samples: Float32Array, prompt: string, modelId = DEFAULT_SPEECH_MODEL.id): Promise<SpeechResult> {
+  const model = speechModelById(modelId);
   configureWhisperRuntime();
-  if (!transcriber) {
-    transcriber = pipeline('automatic-speech-recognition', WHISPER_MODEL, {
-      dtype: 'q8',
-      device: 'wasm',
-    }) as Promise<Asr>;
+  if (!transcriber || loadedRepo !== model.repo) {
+    loadedRepo = model.repo;
+    transcriber = loadModel(model.repo);
   }
   const asr = await transcriber;
   const promptIds = vocabularyPromptIds(asr, prompt);
-  const options = whisperGenerationOptions({ modelId: WHISPER_MODEL, promptIds });
+  const options = whisperGenerationOptions({ modelId: model.repo, promptIds });
   let output: AsrOutput;
   try {
     output = await asr(samples, { ...options });
   } catch (error) {
     if (!options.prompt_ids) throw error;
-    output = await asr(samples, { ...whisperGenerationOptions({ modelId: WHISPER_MODEL }) });
+    output = await asr(samples, { ...whisperGenerationOptions({ modelId: model.repo }) });
   }
   return mapTimestampedChunks({
     text: output.text,
@@ -81,6 +95,19 @@ export async function transcribeSamples(samples: Float32Array, prompt: string): 
       endSec: chunk.timestamp[1],
     })),
   });
+}
+
+function loadModel(repo: string, onProgress?: (message: string) => void): Promise<Asr> {
+  return pipeline('automatic-speech-recognition', repo, {
+    dtype: 'q8',
+    device: 'wasm',
+    progress_callback: (event: { status?: string; file?: string; progress?: number }) => {
+      if (!onProgress) return;
+      const file = event.file ? ` ${event.file}` : '';
+      const progress = typeof event.progress === 'number' ? ` ${Math.round(event.progress)}%` : '';
+      onProgress(`${event.status ?? 'working'}${file}${progress}`);
+    },
+  }) as Promise<Asr>;
 }
 
 function vocabularyPromptIds(asr: Asr, prompt: string): number[] | undefined {

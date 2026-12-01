@@ -1,6 +1,7 @@
 import fontkit from '@pdf-lib/fontkit';
 import { Document, HeadingLevel, ImageRun, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from 'docx';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import { formatBytes } from '../domain/attachments';
 import { adjustmentLabel, calendarDate, capitalizeFirstLetter } from '../domain/eln';
 import { canonicalEntryJson, formatStamp, shortFingerprint } from '../domain/integrity';
 import { ENTRY_MEANING_STATEMENT, type ElnBlock, type ElnDeviation, type EntryAddendum, type MaterialGroup, type ProtocolTable, type SessionRecord } from '../domain/types';
@@ -83,20 +84,20 @@ export function renderElnEntryMarkdown(record: SessionRecord, images: ReadonlyMa
   ];
   if (view.preamble) lines.push(view.preamble, '');
   const figures = { n: 0 };
-  lines.push('## 1. Objective', '', ...paragraphs(view.objective), ...figureLines(record, 'objective', images, figures));
+  lines.push('## 1. Objective', '', ...paragraphs(view.objective), ...spokenTableLines(record, 'objective'), ...figureLines(record, 'objective', images, figures));
   lines.push('## 2. Materials', '');
   for (const group of view.materials) {
     lines.push(`### ${group.heading}`, '');
     for (const item of group.items) lines.push(`• ${item}`);
     lines.push('');
   }
-  lines.push(...figureLines(record, 'materials', images, figures));
+  lines.push(...spokenTableLines(record, 'materials'), ...figureLines(record, 'materials', images, figures));
   lines.push('## 3. Procedure', '');
   for (const step of view.steps) {
     lines.push(`${step.number}. ${step.text}`, '');
     for (const note of step.adjustments) lines.push(`> ${note}`, '');
   }
-  lines.push(...figureLines(record, 'procedure', images, figures));
+  lines.push(...spokenTableLines(record, 'procedure'), ...figureLines(record, 'procedure', images, figures));
   if (view.table) {
     lines.push(`## 4. ${view.table.title}`, '');
     lines.push(`| ${view.table.headers.join(' | ')} |`);
@@ -106,9 +107,10 @@ export function renderElnEntryMarkdown(record: SessionRecord, images: ReadonlyMa
     for (const note of view.footnotes) lines.push(note);
     lines.push('');
   }
-  lines.push('## 5. Observations', '', ...paragraphs(view.observations), ...figureLines(record, 'observations', images, figures));
-  lines.push('## 6. Results', '', ...paragraphs(view.results), ...figureLines(record, 'results', images, figures));
-  lines.push('## 7. Conclusion', '', ...paragraphs(view.conclusion), ...figureLines(record, 'conclusion', images, figures));
+  lines.push('## 5. Observations', '', ...paragraphs(view.observations), ...spokenTableLines(record, 'observations'), ...figureLines(record, 'observations', images, figures));
+  lines.push('## 6. Results', '', ...paragraphs(view.results), ...spokenTableLines(record, 'results'), ...figureLines(record, 'results', images, figures));
+  lines.push('## 7. Conclusion', '', ...paragraphs(view.conclusion), ...spokenTableLines(record, 'conclusion'), ...figureLines(record, 'conclusion', images, figures));
+  lines.push(...attachmentLines(record, false));
   lines.push(
     '## Sign-off',
     '',
@@ -129,7 +131,7 @@ export function renderElnEntryMarkdown(record: SessionRecord, images: ReadonlyMa
   for (const [index, addendum] of view.addenda.entries()) {
     lines.push(`## Addendum ${index + 1}`, '', `${addendum.author} · ${formatStamp(addendum.signedAt, addendum.timeZone)}`, addendum.text, addendum.statement, '');
   }
-  lines.push(...figureLines(record, 'addendum', images, figures));
+  lines.push(...figureLines(record, 'addendum', images, figures), ...attachmentLines(record, true));
   return lines.join('\n');
 }
 
@@ -141,6 +143,8 @@ export function renderElnEntryJson(record: SessionRecord, images: ReadonlyMap<st
     generator: 'Voice-App',
     contentHash: view.fingerprint,
     canonical: JSON.parse(canonicalEntryJson(record)) as unknown,
+    dataTables: record.eln?.dataTables ?? [],
+    attachments: record.attachments ?? record.eln?.attachments ?? [],
     photos: record.photos.map((photo) => {
       const bytes = images.get(photo.id);
       return {
@@ -197,7 +201,7 @@ export async function renderElnEntryDocx(record: SessionRecord, images: Readonly
   for (const text of view.results) children.push(new Paragraph({ text }));
   children.push(new Paragraph({ text: '7. Conclusion', heading: HeadingLevel.HEADING_1 }));
   for (const text of view.conclusion) children.push(new Paragraph({ text }));
-  children.push(...figureParagraphs(record, images, false));
+  children.push(...spokenTableParagraphs(record, false), ...figureParagraphs(record, images, false), ...attachmentParagraphs(record, false));
   children.push(
     new Paragraph({ text: 'Sign-off', heading: HeadingLevel.HEADING_1 }),
     new Paragraph({ text: `Performed by: ${view.author}` }),
@@ -214,7 +218,7 @@ export async function renderElnEntryDocx(record: SessionRecord, images: Readonly
     children.push(new Paragraph({ text: addendum.text }));
     children.push(new Paragraph({ text: addendum.statement }));
   });
-  children.push(...figureParagraphs(record, images, true));
+  children.push(...figureParagraphs(record, images, true), ...spokenTableParagraphs(record, true), ...attachmentParagraphs(record, true));
   const buffer = await Packer.toBuffer(new Document({ sections: [{ children }] }));
   return new Uint8Array(buffer);
 }
@@ -320,18 +324,21 @@ export async function renderElnEntryPdf(record: SessionRecord, images: ReadonlyM
   section('1. Objective');
   for (const text of view.objective) draw(text, 11, font);
   if (view.objective.length === 0) draw(' ', 11, font);
+  drawSpokenTables('objective', false);
   section('2. Materials');
   for (const group of view.materials) {
     draw(group.heading, 11, bold, ink, 2);
-    group.items.forEach((item, index) => {
+    group.items.forEach((item) => {
       draw(`• ${item}`, 11, font, ink, 1);
     });
   }
+  drawSpokenTables('materials', false);
   section('3. Procedure');
   for (const step of view.steps) {
     draw(`${step.number}. ${step.text}`, 11, font, ink, 2);
     for (const note of step.adjustments) noteBox(note);
   }
+  drawSpokenTables('procedure', false);
   if (view.table && view.table.headers.length) {
     section(`4. ${view.table.title}`);
     drawTable(view.table);
@@ -339,10 +346,14 @@ export async function renderElnEntryPdf(record: SessionRecord, images: ReadonlyM
   }
   section('5. Observations');
   for (const text of view.observations) draw(text, 11, font);
+  drawSpokenTables('observations', false);
   section('6. Results');
   for (const text of view.results) draw(text, 11, font);
+  drawSpokenTables('results', false);
   section('7. Conclusion');
   for (const text of view.conclusion) draw(text, 11, font);
+  drawSpokenTables('conclusion', false);
+  drawAttachments(false);
   let figureNumber = 0;
   await drawFigures(false);
   section('Sign-off');
@@ -359,6 +370,8 @@ export async function renderElnEntryPdf(record: SessionRecord, images: ReadonlyM
     draw(addendum.statement, 10, italic, grey, 2);
   }
   await drawFigures(true);
+  drawSpokenTables('results', true);
+  drawAttachments(true);
   page = doc.addPage([pageWidth, pageHeight]);
   pages.push(page);
   y = contentTop(pages.length - 1);
@@ -376,6 +389,61 @@ export async function renderElnEntryPdf(record: SessionRecord, images: ReadonlyM
 
   const total = pages.length;
   pages.forEach((item, index) => stamp(item, index, total));
+
+  function drawSpokenTables(sectionId: string, addendum: boolean) {
+    const tables = (record.eln?.dataTables ?? []).filter((table) => table.section === sectionId && Boolean(table.addendum) === addendum);
+    for (const table of tables) {
+      if (table.headers.length === 0) continue;
+      draw(table.title, 11, bold, ink, 2);
+      const width = contentWidth() / table.headers.length;
+      const body = [
+        table.headers.map((header) => ({ text: header, uncertain: false, header: true })),
+        ...table.rows.map((row) => table.headers.map((_, index) => {
+          const cell = row.cells[index];
+          return { text: cell?.text || (cell?.uncertain ? '[unplaced]' : ''), uncertain: Boolean(cell?.uncertain), header: false };
+        })),
+      ];
+      for (const row of body) {
+        const wrapped = row.map((cell) => {
+          const face = cell.header ? bold : font;
+          const words = encode(cell.text || ' ', face).split(/\s+/).filter(Boolean);
+          return wrap(words.length ? words : [' '], face, 8, Math.max(12, width - 6));
+        });
+        const height = Math.max(...wrapped.map((lines) => lines.length), 1) * 11 + 6;
+        ensure(height);
+        let x = margin;
+        row.forEach((cell, index) => {
+          page.drawRectangle({
+            x,
+            y: y - height + 11,
+            width,
+            height,
+            borderWidth: 0.6,
+            borderColor: line,
+            color: cell.uncertain ? rgb(1, 0.95, 0.72) : cell.header ? rgb(0.94, 0.94, 0.94) : rgb(1, 1, 1),
+          });
+          let textY = y;
+          for (const lineText of wrapped[index]) {
+            page.drawText(lineText, { x: x + 3, y: textY, size: 8, font: cell.header ? bold : font, color: ink });
+            textY -= 11;
+          }
+          x += width;
+        });
+        y -= height;
+      }
+      y -= 8;
+    }
+  }
+
+  function drawAttachments(addendum: boolean) {
+    const files = (record.attachments ?? record.eln?.attachments ?? []).filter((file) => Boolean(file.addendum) === addendum);
+    if (files.length === 0) return;
+    section(addendum ? 'Addendum attachments' : 'Attachments');
+    for (const file of files) {
+      draw(file.name, 11, bold, ink, 1);
+      draw(`${formatBytes(file.size)} · ${file.section ?? 'entry'} · SHA-256 ${file.sha256}`, 8, font, grey, 3);
+    }
+  }
 
   async function drawFigures(addendum: boolean) {
     const photos = record.photos.filter((photo) => Boolean(photo.addendum) === addendum);
@@ -514,6 +582,60 @@ function compareStep(a: string | null, b: string | null): number {
     if (diff) return diff;
   }
   return 0;
+}
+
+function spokenTableLines(record: SessionRecord, section: string, addendum = false): string[] {
+  const tables = (record.eln?.dataTables ?? []).filter((table) => table.section === section && Boolean(table.addendum) === addendum);
+  return tables.flatMap((table) => {
+    const header = `| ${table.headers.join(' | ')} |`;
+    const rule = `| ${table.headers.map(() => '---').join(' | ')} |`;
+    const rows = table.rows.map((row) => `| ${table.headers.map((_, index) => {
+      const cell = row.cells[index];
+      const text = (cell?.text || (cell?.uncertain ? '[unplaced]' : '')).replace(/\|/g, '\\|');
+      return text;
+    }).join(' | ')} |`);
+    return [`### ${table.title}`, '', header, rule, ...rows, ''];
+  });
+}
+
+function attachmentLines(record: SessionRecord, addendum: boolean): string[] {
+  const files = (record.attachments ?? record.eln?.attachments ?? []).filter((file) => Boolean(file.addendum) === addendum);
+  if (files.length === 0) return [];
+  return [
+    addendum ? '## Addendum attachments' : '## Attachments',
+    '',
+    ...files.map((file) => `- ${file.name} · ${formatBytes(file.size)} · ${file.section ?? 'entry'} · SHA-256 ${file.sha256}`),
+    '',
+  ];
+}
+
+function spokenTableParagraphs(record: SessionRecord, addendum: boolean): Array<Paragraph | Table> {
+  const tables = (record.eln?.dataTables ?? []).filter((table) => Boolean(table.addendum) === addendum);
+  const paragraphs: Array<Paragraph | Table> = [];
+  for (const table of tables) {
+    paragraphs.push(new Paragraph({ text: table.title, heading: HeadingLevel.HEADING_2 }));
+    paragraphs.push(new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({ children: table.headers.map((header) => new TableCell({ children: [new Paragraph({ text: header })] })) }),
+        ...table.rows.map((row) => new TableRow({
+          children: table.headers.map((_, index) => new TableCell({
+            children: [new Paragraph({ text: row.cells[index]?.text || (row.cells[index]?.uncertain ? '[unplaced]' : '') })],
+          })),
+        })),
+      ],
+    }));
+  }
+  return paragraphs;
+}
+
+function attachmentParagraphs(record: SessionRecord, addendum: boolean): Paragraph[] {
+  const files = (record.attachments ?? record.eln?.attachments ?? []).filter((file) => Boolean(file.addendum) === addendum);
+  if (files.length === 0) return [];
+  return [
+    new Paragraph({ text: addendum ? 'Addendum attachments' : 'Attachments', heading: HeadingLevel.HEADING_1 }),
+    ...files.map((file) => new Paragraph({ text: `${file.name} · ${formatBytes(file.size)} · ${file.section ?? 'entry'} · SHA-256 ${file.sha256}` })),
+  ];
 }
 
 function figureLines(

@@ -1,8 +1,9 @@
 import { parseBenchCommand, type BenchCommand } from './benchCommands';
 import type { IdSource } from './ids';
-import { applyTranscript, type TranscriptInput } from './interpret';
-import { addCommand, addTimer } from './session';
-import type { CommandKind, ElnSectionId, SessionRecord } from './types';
+import { applyTranscript, buildUtterance, type TranscriptInput } from './interpret';
+import { addAddendum, addCommand, addDataTable, addTimer, addUtterance } from './session';
+import { parseSpokenTable } from './spokenTable';
+import type { CommandKind, ElnSectionId, SessionRecord, SpokenTable } from './types';
 import { applyVocabularyCorrections } from './vocabulary';
 
 export interface HeardResult {
@@ -25,6 +26,21 @@ export function interpretHeard(
   const corrected = applyVocabularyCorrections(input.rawText, input.vocabulary);
   if (options.paused || options.captionOnly) {
     return { record, command: null, chip: null, correctedText: corrected.text };
+  }
+  const table = record.eln
+    ? parseSpokenTable(corrected.text, {
+      presets: record.eln.columnPresets ?? [],
+      section: record.eln.openSection ?? 'results',
+      vocabulary: input.vocabulary,
+      nextId: () => ids.next(),
+    })
+    : null;
+  if (table && !options.benchStep) {
+    let next = storeTable(record, table.table, input, ids);
+    if (table.leftover) {
+      next = applyTranscript(next, { ...input, rawText: table.leftover }, ids).record;
+    }
+    return { record: next, command: null, chip: 'Table', correctedText: corrected.text };
   }
   const mentionsStep = /\bsteps?\b/i.test(corrected.text);
   const rawText = options.benchStep && !mentionsStep
@@ -52,6 +68,21 @@ export function interpretHeard(
     }
   }
   return { record: next, command: null, chip: null, correctedText: corrected.text };
+}
+
+function storeTable(record: SessionRecord, table: SpokenTable, input: TranscriptInput, ids: IdSource): SessionRecord {
+  if (record.status === 'signed') {
+    const added = addDataTable(record, { ...table, addendum: true }, input.endedAt);
+    return addAddendum(added, {
+      id: ids.next(),
+      text: `Table added to ${table.section}: ${table.title}.`,
+      author: record.signedBy || 'Author',
+      now: input.endedAt,
+      timeZone: record.signedTimeZone || 'UTC',
+    });
+  }
+  const utterance = buildUtterance(record, input, null, ids.next());
+  return addDataTable(addUtterance(record, { ...utterance, rawText: input.rawText }, input.endedAt), table, input.endedAt);
 }
 
 function logCommand(record: SessionRecord, input: TranscriptInput, command: BenchCommand, ids: IdSource): SessionRecord {

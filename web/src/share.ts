@@ -7,18 +7,20 @@ import { renderElnEntryDocx, renderElnEntryJson, renderElnEntryMarkdown, renderE
 import { renderAuditMarkdown, renderMarkdown, renderProtocolMarkdown } from '@core/export/markdown';
 import { renderAuditPdf, renderPdf, renderProtocolPdf } from '@core/export/pdf';
 
+export type DeliverMode = 'share' | 'download';
+
 export async function shareSession(
   db: NotebookDb,
   record: SessionRecord,
   format: ExportFormat,
   document: ExportDocument,
   includeAudio: boolean,
-): Promise<void> {
+  mode: DeliverMode = 'download',
+): Promise<'shared' | 'downloaded'> {
   const bytes = await renderFormat(db, record, format, document, includeAudio);
   const filename = exportFileName(record.title, format, document);
   if (document !== 'audit' || !includeAudio) {
-    await shareOrDownload(filename, bytes, exportMimeType(format));
-    return;
+    return deliverBytes(filename, bytes, exportMimeType(format), mode);
   }
   const files: { name: string; data: Uint8Array | string }[] = [{ name: filename, data: bytes }];
   const seenAudio = new Set<string>();
@@ -37,7 +39,26 @@ export async function shareSession(
     files.push({ name: `photos/${photo.id}.jpg`, data: image });
   }
   const zip = await buildExportZip(files);
-  await shareOrDownload(`${fileSlug(record.title)}-with-audio.zip`, zip, 'application/zip');
+  return deliverBytes(`${fileSlug(record.title)}-with-audio.zip`, zip, 'application/zip', mode);
+}
+
+export async function shareEntryBundle(db: NotebookDb, record: SessionRecord, mode: DeliverMode): Promise<'shared' | 'downloaded'> {
+  const slug = fileSlug(record.title);
+  const pdf = await renderFormat(db, record, 'pdf', 'entry', false);
+  const json = await renderFormat(db, record, 'json', 'entry', false);
+  const audit = await renderFormat(db, record, 'pdf', 'audit', false);
+  const files: { name: string; data: Uint8Array }[] = [
+    { name: `${slug}-entry.pdf`, data: pdf },
+    { name: `${slug}-entry.json`, data: json },
+    { name: `${slug}-audit.pdf`, data: audit },
+  ];
+  for (const attachment of record.attachments ?? record.eln?.attachments ?? []) {
+    const bytes = await db.getBlob('file', attachment.id);
+    if (!bytes) continue;
+    files.push({ name: `attachments/${attachment.name.replace(/[/\\]/g, '-') || attachment.id}`, data: bytes });
+  }
+  const zip = await buildExportZip(files);
+  return deliverBytes(`${slug}-bundle.zip`, zip, 'application/zip', mode);
 }
 
 async function renderFormat(db: NotebookDb, record: SessionRecord, format: ExportFormat, document: ExportDocument, includeAudio: boolean): Promise<Uint8Array> {
@@ -77,11 +98,11 @@ async function entryImages(db: NotebookDb, record: SessionRecord): Promise<Map<s
   return images;
 }
 
-async function shareOrDownload(name: string, bytes: Uint8Array, mime: string): Promise<void> {
+export async function deliverBytes(name: string, bytes: Uint8Array, mime: string, mode: DeliverMode): Promise<'shared' | 'downloaded'> {
   const file = new File([bytes.slice()], name, { type: mime });
-  if (navigator.canShare?.({ files: [file] })) {
+  if (mode === 'share' && navigator.canShare?.({ files: [file] })) {
     await navigator.share({ files: [file], title: name });
-    return;
+    return 'shared';
   }
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
@@ -89,4 +110,5 @@ async function shareOrDownload(name: string, bytes: Uint8Array, mime: string): P
   link.download = name;
   link.click();
   URL.revokeObjectURL(url);
+  return 'downloaded';
 }

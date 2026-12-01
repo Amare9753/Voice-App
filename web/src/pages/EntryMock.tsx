@@ -5,7 +5,10 @@ import { addAddendum } from '@core/domain/session';
 import { formatStamp } from '@core/domain/integrity';
 import type { ElnSectionId, SessionRecord } from '@core/domain/types';
 import { useNotebook } from '../notebook';
+import { formatBytes } from '@core/domain/attachments';
+import { storeAttachment } from '../files';
 import { attachPhoto, PhotoFigures, useEntryPhotos } from '../photos';
+import { SpokenTableView, tablesFor } from './SpokenTables';
 import { go } from '../route';
 
 const INDEX = [
@@ -138,6 +141,8 @@ export function EntryView({ id }: { id: string }) {
         <h2><span>6</span> Results</h2>
         {sections.results.map((text) => <p key={text}>{text}</p>)}
         <PhotoFigures photos={photos} section="results" />
+        {tablesFor(record, 'results').map((table) => <SpokenTableView key={table.id} record={record} table={table} editable={false} />)}
+        {tablesFor(record, 'results', true).map((table) => <SpokenTableView key={table.id} record={record} table={table} editable={false} />)}
       </section>
       <section className="block" id="conclusion">
         <h2><span>7</span> Conclusion</h2>
@@ -151,6 +156,16 @@ export function EntryView({ id }: { id: string }) {
         </section>
       ) : null}
 
+      <section className="block" id="attachments">
+        <h2>Attachments</h2>
+        {(record.attachments ?? []).length === 0 ? <p className="meta">No files attached.</p> : null}
+        {(record.attachments ?? []).map((file) => (
+          <p key={file.id} className="meta">{file.name} · {formatBytes(file.size)} · {file.section ?? 'entry'} · {file.sha256.slice(0, 12)}{file.addendum ? ' · addendum' : ''}</p>
+        ))}
+        <label className="btn quiet file">Attach file
+          <input id="entry-attachment" type="file" onChange={(event) => { void saveFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+        </label>
+      </section>
       {signed ? (
         <section className="sign-sheet" id="addendum">
           <h2>Addenda</h2>
@@ -215,6 +230,18 @@ export function EntryView({ id }: { id: string }) {
       ) : null}
     </main>
   );
+
+  async function saveFile(file: File | undefined) {
+    if (!record || !file) return;
+    try {
+      const stored = await storeAttachment(db, record, file, photoSection);
+      await db.saveSession(stored.record);
+      setRecord(stored.record);
+      setMessage(stored.warning ?? (record.status === 'signed' ? 'File signed into an addendum. The original fingerprint is unchanged.' : 'File attached.'));
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not attach that file.');
+    }
+  }
 
   async function savePhoto(file: File | undefined) {
     if (!record || !file) return;
