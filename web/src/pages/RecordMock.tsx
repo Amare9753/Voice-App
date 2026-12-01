@@ -10,7 +10,7 @@ import { buildAsrPrompt } from '@core/domain/vocabulary';
 import { encodeWav, resampleFloat32 } from '@core/domain/wav';
 import { transcribeClip } from '@core/services/capture/transcribeClip';
 import type { ElnSectionId, SectionId, SessionRecord, TimerEvent, VocabularyEntry } from '@core/domain/types';
-import { announce, cue, flash, trackedSave } from '../a11y';
+import { announce, cue, flash, offerUndo, trackedSave } from '../a11y';
 import { AutosaveNote } from '../Autosave';
 import { BenchRecorder } from '../audio/recorder';
 import { useNotebook } from '../notebook';
@@ -453,6 +453,34 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     }
   }
 
+  async function removePhoto(id: string) {
+    const current = recordRef.current;
+    if (!current || current.status === 'signed') return;
+    const next = { ...current, photos: current.photos.filter((photo) => photo.id !== id) };
+    recordRef.current = next;
+    setSaved(next);
+    await trackedSave(() => db.saveSession(next));
+    offerUndo('Photo removed', async () => {
+      recordRef.current = current;
+      setSaved(current);
+      await trackedSave(() => db.saveSession(current));
+    });
+  }
+
+  async function removeFile(id: string) {
+    const current = recordRef.current;
+    if (!current || current.status === 'signed') return;
+    const next = { ...current, attachments: (current.attachments ?? []).filter((file) => file.id !== id) };
+    recordRef.current = next;
+    setSaved(next);
+    await trackedSave(() => db.saveSession(next));
+    offerUndo('File removed', async () => {
+      recordRef.current = current;
+      setSaved(current);
+      await trackedSave(() => db.saveSession(current));
+    });
+  }
+
   async function onPhoto(file: File | undefined) {
     const current = recordRef.current;
     if (!current || !file) return;
@@ -558,7 +586,12 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
           </p>
         ))}
       </section>
-      <PhotoFigures photos={photos} section={section} />
+      <PhotoFigures photos={photos} section={section} onRemove={(id) => void removePhoto(id)} />
+      {(saved?.attachments ?? []).filter((file) => !file.addendum).map((file) => (
+        <p key={file.id} className="meta">{file.name}
+          <button type="button" className="text-btn" onClick={() => void removeFile(file.id)}>Remove {file.name}</button>
+        </p>
+      ))}
       <div className="row">
         <label className="btn quiet file">Camera or library
           <input id="entry-photo" type="file" accept="image/*" onChange={(event) => { void onPhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
@@ -582,8 +615,8 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
           <h2>{protocolSteps[stepIndex]?.text || 'This entry has no protocol steps.'}</h2>
           <p className="meta">{protocolSteps[stepIndex] ? `Step ${protocolSteps[stepIndex].number}. Speech in this step is saved as an adjustment.` : 'Open a template entry to walk its steps.'}</p>
           <div className="row bench-actions">
-            <button type="button" className="btn quiet" onClick={() => { const label = moveStep(-1); if (label) setChip(label); }}>Previous</button>
-            <button type="button" className="btn primary" onClick={() => { const label = moveStep(1); if (label) setChip(label); }}>Done</button>
+            <button type="button" className="btn quiet" onClick={() => { const label = moveStep(-1); if (label) { setChip(label); announce(`Step changed. ${label}`); } }}>Previous</button>
+            <button type="button" className="btn primary" onClick={() => { const label = moveStep(1); if (label) { setChip(label); announce(`Step changed. ${label}`); } }}>Done</button>
           </div>
           <button type="button" className="text-btn" onClick={() => { benchRef.current = false; setBench(false); }}>Leave bench mode</button>
         </section>

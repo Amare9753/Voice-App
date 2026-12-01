@@ -21,6 +21,17 @@ export function NotebookHome() {
   const [library, setLibrary] = useState<ProtocolTemplate[]>([]);
 
   useEffect(() => {
+    if (!picker) return;
+    const heading = document.getElementById('template-sheet-title');
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+    }
+    return () => previous?.focus();
+  }, [picker]);
+
+  useEffect(() => {
     let active = true;
     void (async () => {
       const summaries = await db.listSessions();

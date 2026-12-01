@@ -35,15 +35,15 @@ export function AppShell({ route, children }: { route: Route; children: ReactNod
       ) : null}
       {tab ? (
         <nav className="tabbar" aria-label="Primary">
-          <button type="button" className={tab === 'notebook' ? 'tab on' : 'tab'} onClick={() => go({ name: 'home' })}>
+          <button type="button" className={tab === 'notebook' ? 'tab on' : 'tab'} aria-current={tab === 'notebook' ? 'page' : undefined} onClick={() => go({ name: 'home' })}>
             <NotebookIcon />
             Notebook
           </button>
-          <button type="button" className={tab === 'templates' ? 'tab on' : 'tab'} onClick={() => go({ name: 'templates' })}>
+          <button type="button" className={tab === 'templates' ? 'tab on' : 'tab'} aria-current={tab === 'templates' ? 'page' : undefined} onClick={() => go({ name: 'templates' })}>
             <TemplateIcon />
             Templates
           </button>
-          <button type="button" className={tab === 'settings' ? 'tab on' : 'tab'} onClick={() => go({ name: 'settings' })}>
+          <button type="button" className={tab === 'settings' ? 'tab on' : 'tab'} aria-current={tab === 'settings' ? 'page' : undefined} onClick={() => go({ name: 'settings' })}>
             <SettingsIcon />
             Settings
           </button>

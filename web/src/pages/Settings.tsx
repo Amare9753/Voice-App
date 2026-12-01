@@ -76,7 +76,7 @@ export function SettingsPage() {
           <button type="button" className={theme === 'dark' ? 'on' : ''} aria-pressed={theme === 'dark'} onClick={() => setTheme('dark')}>Dark</button>
         </div>
         <label className="switch">High contrast
-          <input type="checkbox" checked={contrast === 'more'} onChange={(event) => setContrast(event.target.checked ? 'more' : 'off')} />
+          <input type="checkbox" checked={contrast === 'more' || (contrast === 'system' && window.matchMedia('(prefers-contrast: more)').matches)} onChange={(event) => setContrast(event.target.checked ? 'more' : 'off')} />
         </label>
         <label className="field">Text size
           <input id="text-size" type="range" min="1" max="2" step="0.05" value={textScale} aria-valuetext={`${Math.round(textScale * 100)} percent`} onChange={(event) => setTextScale(clampTextScale(Number(event.target.value)))} />

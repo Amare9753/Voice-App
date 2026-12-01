@@ -95,13 +95,8 @@ html {
 .page p,
 .page li,
 .page td,
-.page th,
-.page button,
-.page input,
-.page textarea,
-.page select,
-.page label {
-  overflow-wrap: anywhere;
+.page th {
+  overflow-wrap: break-word;
 }
 
 .page {
