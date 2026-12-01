@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createId } from '@core/domain/ids';
-import { setSectionLock } from '@core/domain/session';
+import { renameSession, setSectionLock } from '@core/domain/session';
+import { defaultExperimentTitle } from './startEntry';
 import { buildAsrPrompt } from '@core/domain/vocabulary';
 import { encodeWav, floatToPcm16, resampleFloat32 } from '@core/domain/wav';
 import { transcribeClip } from '@core/services/capture/transcribeClip';
@@ -27,18 +28,23 @@ const LEGACY: Record<ElnSectionId, SectionId> = {
   results: 'result',
   conclusion: 'note',
 };
-const BARS = [8, 14, 22, 18, 30, 36, 24, 40, 28, 16, 34, 42, 26, 18, 32, 38, 20, 12, 28, 36, 22, 14, 30, 18];
+const BAR_COUNT = 24;
+const IDLE_LEVEL = 3;
 
 export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   const db = useNotebook();
-  const [section, setSection] = useState<ElnSectionId>('observations');
+  const [section, setSection] = useState<ElnSectionId>('objective');
   const [listening, setListening] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [status, setStatus] = useState('Ready');
   const [lines, setLines] = useState<Array<{ id: string; section: string; text: string }>>([]);
   const [title, setTitle] = useState('');
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [entryId, setEntryId] = useState('');
   const [templateName, setTemplateName] = useState('');
   const [hasContent, setHasContent] = useState(false);
+  const [levels, setLevels] = useState<number[]>(() => Array(BAR_COUNT).fill(IDLE_LEVEL));
+  const levelsRef = useRef<number[]>(Array(BAR_COUNT).fill(IDLE_LEVEL));
   const recordRef = useRef<SessionRecord | null>(null);
   const vocabRef = useRef<VocabularyEntry[]>([]);
   const recorderRef = useRef(new BenchRecorder());
@@ -62,12 +68,23 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
         go({ name: 'entry', id: loaded.id, phase: 'review' });
         return;
       }
-      recordRef.current = loaded;
-      setTitle(loaded.title);
-      setTemplateName(loaded.eln?.templateName || 'Note');
-      setLines(feedLines(loaded));
-      setHasContent(entryHasContent(loaded));
-      if (loaded.eln?.openSection) setSection(loaded.eln.openSection);
+      const template = loaded.eln?.templateName || 'Note';
+      const experiment = displayTitle(loaded.title, template);
+      let next = loaded;
+      if (experiment !== loaded.title || !loaded.eln?.openSection) {
+        const now = new Date().toISOString();
+        next = experiment === loaded.title ? loaded : renameSession(loaded, experiment, now);
+        if (next.eln && !next.eln.openSection) next = { ...next, eln: { ...next.eln, openSection: 'objective' } };
+        await db.saveSession(next);
+      }
+      if (!active) return;
+      recordRef.current = next;
+      setTitle(next.title);
+      setEntryId(next.eln?.entryId || 'Note');
+      setTemplateName(template);
+      setLines(feedLines(next));
+      setHasContent(entryHasContent(next));
+      setSection(next.eln?.openSection || 'objective');
     })();
     return () => {
       active = false;
@@ -82,8 +99,24 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   }, [listening]);
 
   useEffect(() => {
-    document.querySelector('#record-screen .chip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    const row = document.querySelector<HTMLElement>('#record-screen .chips.scroll');
+    const chip = row?.querySelector<HTMLElement>('.chip.on');
+    if (!row || !chip) return;
+    const rowBox = row.getBoundingClientRect();
+    const chipBox = chip.getBoundingClientRect();
+    if (chipBox.left < rowBox.left + 12) row.scrollLeft -= rowBox.left + 20 - chipBox.left;
+    else if (chipBox.right > rowBox.right - 12) row.scrollLeft += chipBox.right - (rowBox.right - 20);
   }, [section]);
+
+  useEffect(() => {
+    if (!listening) {
+      levelsRef.current = Array(BAR_COUNT).fill(IDLE_LEVEL);
+      setLevels(levelsRef.current.slice());
+      return;
+    }
+    const timer = window.setInterval(() => setLevels(levelsRef.current.slice()), 50);
+    return () => window.clearInterval(timer);
+  }, [listening]);
 
   async function choose(next: ElnSectionId) {
     setSection(next);
@@ -102,7 +135,21 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       listeningRef.current = true;
       setListening(true);
       setStatus('Recording');
-      await recorderRef.current.start(() => undefined);
+      await recorderRef.current.start((frame) => {
+        let sum = 0;
+        const step = Math.max(1, Math.floor(frame.length / 48));
+        let count = 0;
+        for (let index = 0; index < frame.length; index += step) {
+          const sample = frame[index] ?? 0;
+          sum += sample * sample;
+          count += 1;
+        }
+        const rms = Math.sqrt(sum / Math.max(1, count));
+        const height = IDLE_LEVEL + Math.min(42, Math.pow(Math.min(1, rms), 0.55) * 78);
+        const next = levelsRef.current.slice(1);
+        next.push(height);
+        levelsRef.current = next;
+      });
     } catch (error) {
       listeningRef.current = false;
       setListening(false);
@@ -152,6 +199,17 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     setStatus(result.notice ?? 'Saved on this phone');
   }
 
+  async function saveTitle(nextTitle: string) {
+    const current = recordRef.current;
+    if (!current) return;
+    const chosen = nextTitle.trim() || defaultExperimentTitle(templateName);
+    const updated = renameSession(current, chosen, new Date().toISOString());
+    recordRef.current = updated;
+    setTitle(updated.title);
+    setEditingTitle(false);
+    await db.saveSession(updated);
+  }
+
   function toggle() {
     if (listeningRef.current) void finish();
     else void begin();
@@ -174,14 +232,26 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   return (
     <main className="page record-page" id="record-screen">
       <header className="page-head tight">
-        <button type="button" className="text-btn" onClick={() => { if (listeningRef.current) void finish(); go({ name: 'home' }); }}>Notebook</button>
+        <button type="button" className="text-btn" onClick={() => { if (listeningRef.current) void finish(); go({ name: 'home' }); }}>‹ Notebook</button>
         <p className={listening ? 'eyebrow live-label' : 'eyebrow'}><i /> {listening ? 'Recording' : 'Ready'}</p>
-        <h1>{title || 'Entry'}</h1>
-        <p className="subhead">{templateName}</p>
+        {editingTitle ? (
+          <input
+            className="title-input"
+            aria-label="Experiment title"
+            value={title}
+            autoFocus
+            onChange={(event) => setTitle(event.target.value)}
+            onBlur={() => void saveTitle(title)}
+            onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+          />
+        ) : (
+          <button type="button" className="title-tap" onClick={() => setEditingTitle(true)}>{title || 'Untitled entry'}</button>
+        )}
+        <p className="subhead">{subtitle(entryId, templateName, title)}</p>
       </header>
       <p className="timer">{listening ? clock : '00:00'}</p>
       <div className={listening ? 'wave live' : 'wave'} aria-hidden="true">
-        {BARS.map((height, index) => <span key={index} style={{ height }} />)}
+        {levels.map((height, index) => <span key={index} style={listening ? { height } : undefined} />)}
       </div>
       <p className="chip-label">Routing to</p>
       <div className="chips scroll" role="toolbar" aria-label="Section">
@@ -210,6 +280,18 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       </div>
     </main>
   );
+}
+
+function displayTitle(stored: string, templateName: string): string {
+  const trimmed = stored.trim();
+  if (!trimmed || trimmed === templateName.trim()) return defaultExperimentTitle(templateName);
+  return trimmed;
+}
+
+function subtitle(entryId: string, templateName: string, title: string): string {
+  const line = `${entryId || 'Note'} · ${templateName || 'Note'}`;
+  if (line.trim() === title.trim()) return entryId || 'Note';
+  return line;
 }
 
 function entryHasContent(record: SessionRecord): boolean {

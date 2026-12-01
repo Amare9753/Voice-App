@@ -100,11 +100,15 @@
   flex-wrap: nowrap;
   overflow-x: auto;
   margin: 0 -20px 16px;
-  padding: 0 20px 2px;
+  padding: 2px 20px;
+  scroll-padding-inline: 20px;
   scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
 }
 .app-shell .chip,
 .app-shell .text-btn,
+.app-shell .title-tap,
 .app-shell .tab,
 .app-shell .tab-record,
 .app-shell .project-toggle,
@@ -382,9 +386,40 @@ th { color: var(--muted); font-weight: 650; background: var(--surface); }
 }
 .wave span {
   flex: 1;
+  height: 3px;
   border-radius: 99px;
+  background: var(--muted);
+  opacity: 0.45;
+}
+.wave.live span {
   background: var(--accent);
-  opacity: 0.9;
+  opacity: 0.95;
+}
+.app-shell .title-tap {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 28px;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  font-weight: 680;
+  text-align: left;
+}
+.app-shell input.title-input {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 28px;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  font-weight: 680;
 }
 .feed { margin-top: 8px; }
 .feed-line {
