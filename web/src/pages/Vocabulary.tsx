@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createId } from '@core/domain/ids';
 import type { VocabularyEntry, VocabularyKind } from '@core/domain/types';
 import { addVocabularyEntry, removeVocabularyEntry } from '@core/domain/vocabulary';
+import { offerUndo } from '../a11y';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
 
@@ -51,7 +52,11 @@ export function VocabularyPage() {
         <article key={entry.id} className="card">
           <strong>{entry.spoken} → {entry.canonical}</strong>
           <span className="meta">{entry.kind}</span>
-          <button type="button" className="danger" onClick={() => void save(removeVocabularyEntry(entries, entry.id))}>Remove</button>
+          <button type="button" className="danger" aria-label={`Remove ${entry.canonical}`} onClick={() => {
+            const next = removeVocabularyEntry(entries, entry.id);
+            void save(next);
+            offerUndo(`Deleted ${entry.spoken}`, () => save(addVocabularyEntry(next, entry)));
+          }}>Remove</button>
         </article>
       ))}
     </main>

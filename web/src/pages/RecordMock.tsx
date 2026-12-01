@@ -10,6 +10,8 @@ import { buildAsrPrompt } from '@core/domain/vocabulary';
 import { encodeWav, resampleFloat32 } from '@core/domain/wav';
 import { transcribeClip } from '@core/services/capture/transcribeClip';
 import type { ElnSectionId, SectionId, SessionRecord, TimerEvent, VocabularyEntry } from '@core/domain/types';
+import { announce, cue, flash, trackedSave } from '../a11y';
+import { AutosaveNote } from '../Autosave';
 import { BenchRecorder } from '../audio/recorder';
 import { useNotebook } from '../notebook';
 import { storeAttachment } from '../files';
@@ -97,7 +99,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
         const now = new Date().toISOString();
         next = experiment === loaded.title ? loaded : renameSession(loaded, experiment, now);
         if (next.eln && !next.eln.openSection) next = { ...next, eln: { ...next.eln, openSection: 'objective' } };
-        await db.saveSession(next);
+        await trackedSave(() => db.saveSession(next));
       }
       if (!active) return;
       recordRef.current = next;
@@ -151,7 +153,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     let updated = setSectionLock(current, LEGACY[next], 'button', now);
     if (updated.eln) updated = { ...updated, eln: { ...updated.eln, openSection: next } };
     recordRef.current = updated;
-    await db.saveSession(updated);
+    await trackedSave(() => db.saveSession(updated));
   }
 
   async function begin() {
@@ -160,6 +162,8 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       listeningRef.current = true;
       setListening(true);
       setStatus('Recording');
+      cue('start');
+      announce('Recording started');
       vadRef.current = INITIAL_VAD;
       await recorderRef.current.start((frame, sampleRate) => {
         let sum = 0;
@@ -188,7 +192,12 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   }
 
   async function finish() {
+    const wasListening = listeningRef.current;
     await consume(false);
+    if (wasListening) {
+      cue('stop');
+      announce('Recording stopped');
+    }
   }
 
   async function consume(keep: boolean) {
@@ -294,12 +303,21 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     }
     recordRef.current = next;
     setSaved(next);
-    await db.saveSession(next);
+    await trackedSave(() => db.saveSession(next));
     setLines(feedLines(next));
     setHasContent(entryHasContent(next));
     setTimers(next.timers ?? []);
     if (chipText) {
       setChip(chipText);
+      const said = chipText.startsWith('Go to ') ? `Moved to ${chipText.slice('Go to '.length)}` : chipText.startsWith('Step ') ? `Step changed. ${chipText}` : chipText === 'Paused' ? 'Recording paused' : chipText === 'Resumed' ? 'Recording resumed' : chipText === 'Stopped' ? 'Recording stopped' : chipText;
+      if (chipText === 'Stopped') {
+        cue('stop');
+        announce(said);
+      }
+      else if (chipText !== 'Paused' && chipText !== 'Resumed') {
+        cue('command');
+        flash(said);
+      } else announce(said);
       window.setTimeout(() => setChip((current) => (current === chipText ? null : current)), 2800);
     }
     setStatus(chipText ?? (notice || 'Saved on this phone'));
@@ -334,7 +352,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     recordRef.current = updated;
     setTitle(updated.title);
     setEditingTitle(false);
-    await db.saveSession(updated);
+    await trackedSave(() => db.saveSession(updated));
   }
 
   useEffect(() => {
@@ -407,7 +425,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       }
       recordRef.current = next;
       setSaved(next);
-      void db.saveSession(next);
+      void trackedSave(() => db.saveSession(next));
       setTimers(next.timers ?? []);
       setLines(feedLines(next));
       setHasContent(entryHasContent(next));
@@ -426,7 +444,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       const stored = await storeAttachment(db, current, file, section);
       recordRef.current = stored.record;
       setSaved(stored.record);
-      await db.saveSession(stored.record);
+      await trackedSave(() => db.saveSession(stored.record));
       setHasContent(true);
       setChip('File attached');
       setStatus(stored.warning ?? `${file.name} saved on this phone`);
@@ -441,7 +459,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     const next = await attachPhoto(db, current, file, section, caption);
     recordRef.current = next;
     setSaved(next);
-    await db.saveSession(next);
+    await trackedSave(() => db.saveSession(next));
     setHasContent(entryHasContent(next));
     setCaption('');
     setChip('Photo saved');
@@ -460,8 +478,12 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       setSaved(next);
       setTimers(next.timers);
       const ended = next.timers.some((timer, index) => timer.status === 'completed' && current.timers[index]?.status === 'running');
-      if (ended) setChip('Timer ended');
-      void db.saveSession(next);
+      if (ended) {
+        setChip('Timer ended');
+        cue('timer');
+        flash('Timer done');
+      }
+      void trackedSave(() => db.saveSession(next));
     }, 1000);
     return () => window.clearInterval(tick);
   }, [db, timers]);
@@ -490,19 +512,21 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       <header className="page-head tight">
         <button type="button" className="text-btn" onClick={() => { if (listeningRef.current) void finish(); go({ name: 'home' }); }}>‹ Notebook</button>
         <p className={listening ? 'eyebrow live-label' : 'eyebrow'}><i /> {listening ? 'Recording' : 'Ready'}</p>
-        {editingTitle ? (
-          <input
-            className="title-input"
-            aria-label="Experiment title"
-            value={title}
-            autoFocus
-            onChange={(event) => setTitle(event.target.value)}
-            onBlur={() => void saveTitle(title)}
-            onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
-          />
-        ) : (
-          <button type="button" className="title-tap" onClick={() => setEditingTitle(true)}>{title || 'Untitled entry'}</button>
-        )}
+        <h1>
+          {editingTitle ? (
+            <input
+              className="title-input"
+              aria-label="Experiment title"
+              value={title}
+              autoFocus
+              onChange={(event) => setTitle(event.target.value)}
+              onBlur={() => void saveTitle(title)}
+              onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+            />
+          ) : (
+            <button type="button" className="title-tap" onClick={() => setEditingTitle(true)}>{title || 'Untitled entry'}</button>
+          )}
+        </h1>
         <p className="subhead">{subtitle(entryId, templateName, title)}</p>
       </header>
       <p className="timer">{listening ? clock : '00:00'}</p>
@@ -512,16 +536,17 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       {chip ? <p className="command-chip" id="command-chip" role="status">{chip}</p> : null}
       {paused ? <p className="meta">Paused. Say resume to continue, or stop recording to finish.</p> : null}
       {timers.filter((timer) => timer.status === 'running').map((timer) => (
-        <p key={timer.id} className="timer-chip" id="minute-timer">{timerReadout(timer, nowMs)}</p>
+        <p key={timer.id} className="timer-chip" id="minute-timer" role="timer">{timerReadout(timer, nowMs)}</p>
       ))}
       <p className="chip-label">Routing to</p>
       <div className="chips scroll" role="toolbar" aria-label="Section">
         {SECTIONS.map((name) => (
-          <button key={name} type="button" className={section === name ? 'chip on' : 'chip'} onClick={() => void choose(name)}>
+          <button key={name} type="button" className={section === name ? 'chip on' : 'chip'} aria-pressed={section === name} onClick={() => void choose(name)}>
             {LABELS[name]}
           </button>
         ))}
       </div>
+      <AutosaveNote />
       <p className="meta">{status}</p>
       <section className="feed" aria-label="Live transcript">
         <h2>Live transcript</h2>

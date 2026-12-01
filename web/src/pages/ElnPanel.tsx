@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { adjustmentLabel } from '@core/domain/eln';
 import { editElnBlock, editElnDeviation, moveElnSentence, updateElnHeader } from '@core/domain/session';
 import type { ElnBlock, ElnSectionId, ProtocolStep, SessionRecord } from '@core/domain/types';
+import { offerUndo } from '../a11y';
 import { SpokenTableView, tablesFor } from './SpokenTables';
 import type { ExportFormat } from '@core/export/bundle';
 
@@ -39,11 +40,12 @@ export function ElnPanel({
     + entry.deviations.filter((item) => !item.stepNumber).length;
 
   function place(id: string, value: string) {
-    if (value.startsWith('step:')) {
-      void commit(moveElnSentence(record, id, { stepNumber: value.slice(5) || null }, new Date().toISOString()));
-      return;
-    }
-    void commit(moveElnSentence(record, id, { section: value as ElnBlock['section'] }, new Date().toISOString()));
+    const before = record;
+    const next = value.startsWith('step:')
+      ? moveElnSentence(record, id, { stepNumber: value.slice(5) || null }, new Date().toISOString())
+      : moveElnSentence(record, id, { section: value as ElnBlock['section'] }, new Date().toISOString());
+    void commit(next);
+    offerUndo('Note moved', () => commit(before));
   }
 
   return (
@@ -72,7 +74,7 @@ export function ElnPanel({
         if (!showSteps && section !== 'materials' && sentences.length === 0 && tables.length === 0 && section !== 'objective') return null;
         return (
           <div key={section} className="entry-section">
-            <h3>{LABELS[section]}</h3>
+            <h2>{LABELS[section]}</h2>
             {section === 'materials' ? entry.materials.map((group) => (
               <div key={group.heading}>
                 <p className="entry-label">{group.heading}</p>

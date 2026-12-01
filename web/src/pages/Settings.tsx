@@ -4,11 +4,11 @@ import { verifyEntryFile, type VerificationResult } from '@core/domain/integrity
 import { createEmptySession } from '@core/domain/session';
 import type { VocabularyEntry } from '@core/domain/types';
 import { addVocabularyEntry, removeVocabularyEntry } from '@core/domain/vocabulary';
+import { clampTextScale, type ContrastChoice, type ThemeChoice } from '@core/domain/appearance';
+import { applyAppearance, offerUndo, readContrast, readTheme } from '../a11y';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
 import { SpeechModelPanel } from './SpeechModelPanel';
-
-type Theme = 'light' | 'dark';
 
 function shownTerms(terms: VocabularyEntry[]): VocabularyEntry[] {
   const pinned = ['taq', 'dntp', 'mgcl2', 'ul'];
@@ -22,7 +22,10 @@ function shownTerms(terms: VocabularyEntry[]): VocabularyEntry[] {
 
 export function SettingsPage() {
   const db = useNotebook();
-  const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'));
+  const [theme, setTheme] = useState<ThemeChoice>(readTheme);
+  const [contrast, setContrast] = useState<ContrastChoice>(readContrast);
+  const [textScale, setTextScale] = useState(() => clampTextScale(Number(localStorage.getItem('voice-text') || '1')));
+  const [audioOn, setAudioOn] = useState(() => localStorage.getItem('voice-audio') !== '0');
   const [check, setCheck] = useState<VerificationResult | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [commandsOn, setCommandsOn] = useState(() => localStorage.getItem('voice-commands') !== '0');
@@ -31,9 +34,12 @@ export function SettingsPage() {
   const [written, setWritten] = useState('');
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
     localStorage.setItem('voice-theme', theme);
-  }, [theme]);
+    localStorage.setItem('voice-contrast', contrast);
+    localStorage.setItem('voice-text', String(textScale));
+    localStorage.setItem('voice-audio', audioOn ? '1' : '0');
+    applyAppearance();
+  }, [theme, contrast, textScale, audioOn]);
 
   useEffect(() => {
     void db.listVocabulary().then(setTerms);
@@ -62,12 +68,24 @@ export function SettingsPage() {
         <p className="eyebrow">On this phone</p>
         <h1>Settings</h1>
       </header>
-      <section className="settings-group">
-        <h2>Appearance</h2>
-        <div className="segment" role="group" aria-label="Appearance">
-          <button type="button" className={theme === 'light' ? 'on' : ''} onClick={() => setTheme('light')}>Light</button>
-          <button type="button" className={theme === 'dark' ? 'on' : ''} onClick={() => setTheme('dark')}>Dark</button>
+      <section className="settings-group" id="accessibility">
+        <h2>Accessibility</h2>
+        <div className="segment" role="group" aria-label="Theme">
+          <button type="button" className={theme === 'system' ? 'on' : ''} aria-pressed={theme === 'system'} onClick={() => setTheme('system')}>System</button>
+          <button type="button" className={theme === 'light' ? 'on' : ''} aria-pressed={theme === 'light'} onClick={() => setTheme('light')}>Light</button>
+          <button type="button" className={theme === 'dark' ? 'on' : ''} aria-pressed={theme === 'dark'} onClick={() => setTheme('dark')}>Dark</button>
         </div>
+        <label className="switch">High contrast
+          <input type="checkbox" checked={contrast === 'more'} onChange={(event) => setContrast(event.target.checked ? 'more' : 'off')} />
+        </label>
+        <label className="field">Text size
+          <input id="text-size" type="range" min="1" max="2" step="0.05" value={textScale} aria-valuetext={`${Math.round(textScale * 100)} percent`} onChange={(event) => setTextScale(clampTextScale(Number(event.target.value)))} />
+        </label>
+        <p className="meta">Text also follows the iPhone text size. The slider goes up to twice that size.</p>
+        <label className="switch">Audio cues
+          <input type="checkbox" checked={audioOn} onChange={(event) => setAudioOn(event.target.checked)} />
+        </label>
+        <p className="meta">Short tones for record start, record stop, a recognized command, and a finished timer. Motion follows the system reduce-motion setting.</p>
       </section>
       <section className="settings-group">
         <h2>Notebook</h2>
@@ -98,8 +116,12 @@ export function SettingsPage() {
       <section className="settings-group" id="vocabulary">
         <h2>Vocabulary</h2>
         <p className="meta">Heard as, then written as. Whole words only. You can delete any default.</p>
-        <input id="vocab-heard" type="text" value={heard} placeholder="Heard as, e.g. mgcl2" onChange={(event) => setHeard(event.target.value)} />
-        <input id="vocab-written" type="text" value={written} placeholder="Write as, e.g. MgCl2" onChange={(event) => setWritten(event.target.value)} />
+        <label className="field">Heard as
+          <input id="vocab-heard" type="text" value={heard} placeholder="e.g. mgcl2" onChange={(event) => setHeard(event.target.value)} />
+        </label>
+        <label className="field">Write as
+          <input id="vocab-written" type="text" value={written} placeholder="e.g. MgCl2" onChange={(event) => setWritten(event.target.value)} />
+        </label>
         <button type="button" className="btn primary" disabled={!heard.trim() || !written.trim()} onClick={() => {
           const next = addVocabularyEntry(terms, { id: createId(), spoken: heard.trim(), canonical: written.trim(), kind: 'term' });
           setTerms(next);
@@ -115,7 +137,12 @@ export function SettingsPage() {
                 const next = removeVocabularyEntry(terms, entry.id);
                 setTerms(next);
                 void db.saveVocabulary(next);
-              }}>Delete</button>
+                offerUndo(`Deleted ${entry.spoken}`, () => {
+                  const restored = addVocabularyEntry(next, entry);
+                  setTerms(restored);
+                  void db.saveVocabulary(restored);
+                });
+              }}>Delete {entry.canonical}</button>
             </div>
           ))}
         </div>
@@ -134,7 +161,7 @@ export function SettingsPage() {
         ) : null}
         {checkError ? <p className="banner warn">{checkError}</p> : null}
       </section>
-      <p className="fine">Version 0.10.0. Stays on this phone.</p>
+      <p className="fine">Version 0.11.0. Stays on this phone.</p>
     </main>
   );
 }

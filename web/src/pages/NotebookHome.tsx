@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { notebookRow, type NotebookRow } from '@core/domain/notebookList';
 import type { ProtocolTemplate } from '@core/domain/types';
+import { offerUndo } from '../a11y';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
 import { startEntry } from './startEntry';
@@ -56,6 +57,17 @@ export function NotebookHome() {
   const filtersOn = week || template !== null || draftOnly || signedOnly;
   const emptyNotebook = rows !== null && rows.length === 0;
 
+  async function removeDraft(id: string, title: string) {
+    const full = await db.getSession(id);
+    if (!full || full.status !== 'draft') return;
+    await db.deleteSession(id);
+    setRows((current) => (current ?? []).filter((row) => row.sessionId !== id));
+    offerUndo(`Deleted ${title}`, async () => {
+      await db.saveSession(full);
+      setRows((current) => current ? [notebookRow(full), ...current.filter((row) => row.sessionId !== id)] : [notebookRow(full)]);
+    });
+  }
+
   function clearFilters() {
     setWeek(false);
     setTemplate(null);
@@ -74,13 +86,13 @@ export function NotebookHome() {
         <input type="text" value={query} placeholder="Search entries" onChange={(event) => setQuery(event.target.value)} />
       </label>
       <div className="chips" role="toolbar" aria-label="Filters">
-        <button type="button" className={filtersOn ? 'chip' : 'chip on'} onClick={clearFilters}>All</button>
-        <button type="button" className={week ? 'chip on' : 'chip'} onClick={() => setWeek(!week)}>This week</button>
+        <button type="button" className={filtersOn ? 'chip' : 'chip on'} aria-pressed={!filtersOn} onClick={clearFilters}>All</button>
+        <button type="button" className={week ? 'chip on' : 'chip'} aria-pressed={week} onClick={() => setWeek(!week)}>This week</button>
         {templates.map((name) => (
-          <button key={name} type="button" className={template === name ? 'chip on' : 'chip'} onClick={() => setTemplate(template === name ? null : name)}>{shortTemplate(name)}</button>
+          <button key={name} type="button" className={template === name ? 'chip on' : 'chip'} aria-pressed={template === name} onClick={() => setTemplate(template === name ? null : name)}>{shortTemplate(name)}</button>
         ))}
-        <button type="button" className={draftOnly ? 'chip on' : 'chip'} onClick={() => { setDraftOnly(!draftOnly); setSignedOnly(false); }}>Draft</button>
-        <button type="button" className={signedOnly ? 'chip on' : 'chip'} onClick={() => { setSignedOnly(!signedOnly); setDraftOnly(false); }}>Signed</button>
+        <button type="button" className={draftOnly ? 'chip on' : 'chip'} aria-pressed={draftOnly} onClick={() => { setDraftOnly(!draftOnly); setSignedOnly(false); }}>Draft</button>
+        <button type="button" className={signedOnly ? 'chip on' : 'chip'} aria-pressed={signedOnly} onClick={() => { setSignedOnly(!signedOnly); setDraftOnly(false); }}>Signed</button>
       </div>
       <button type="button" className="btn primary" id="new-entry" onClick={() => setPicker(true)}>New entry</button>
       {emptyNotebook ? <p className="empty">No entries yet. Tap New entry or start from a template.</p> : null}
@@ -95,7 +107,8 @@ export function NotebookHome() {
               <i className={open ? 'chevron open' : 'chevron'} />
             </button>
             {open ? list.map((entry) => (
-              <button key={entry.sessionId} type="button" className="entry-row" onClick={() => go(entry.status === 'signed' ? { name: 'entry', id: entry.sessionId, phase: 'review' } : { name: 'record', sessionId: entry.sessionId })}>
+              <div key={entry.sessionId}>
+              <button type="button" className="entry-row" onClick={() => go(entry.status === 'signed' ? { name: 'entry', id: entry.sessionId, phase: 'review' } : { name: 'record', sessionId: entry.sessionId })}>
                 <span className="entry-id">{entry.entryId}</span>
                 <span className="entry-title">{entry.title}</span>
                 <span className="entry-meta">{entry.date} · {entry.template}</span>
@@ -104,14 +117,18 @@ export function NotebookHome() {
                   {entry.status === 'signed' ? <span className="badge locked">Locked</span> : null}
                 </span>
               </button>
+              {entry.status === 'draft' ? (
+                <button type="button" className="text-btn" onClick={() => void removeDraft(entry.sessionId, entry.title)}>Delete {entry.title}</button>
+              ) : null}
+              </div>
             )) : null}
           </section>
         );
       })}
       {picker ? (
         <div className="sheet-backdrop" onClick={() => setPicker(false)}>
-          <div className="sheet" role="dialog" aria-label="Choose a template" onClick={(event) => event.stopPropagation()}>
-            <h2>Choose a template</h2>
+          <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="template-sheet-title" onClick={(event) => event.stopPropagation()}>
+            <h2 id="template-sheet-title">Choose a template</h2>
             {library.map((template) => (
               <button key={template.id} type="button" className="sheet-row" onClick={() => void startEntry(db, template)}>
                 <strong>{template.name}</strong>

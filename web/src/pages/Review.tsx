@@ -25,6 +25,7 @@ import { sectionColors } from '@core/ui/theme';
 import { transcribeClip } from '@core/services/capture/transcribeClip';
 import type { ExportDocument, ExportFormat } from '@core/export/bundle';
 import { audioIdFromUri, photoIdFromUri } from '@core/storage/idb';
+import { offerUndo } from '../a11y';
 import { useNotebook } from '../notebook';
 import { go } from '../route';
 import { shareSession } from '../share';
@@ -251,7 +252,11 @@ export function Review({ id }: { id: string }) {
           </div>
           <div className="row">
             <button type="button" disabled={!utterance.audioUri} onClick={() => void play(utterance)}>Replay</button>
-            <button type="button" className="danger" disabled={record.status === 'signed'} onClick={() => void commit(deleteUtterance(record, utterance.id, new Date().toISOString()))}>Delete</button>
+            <button type="button" className="danger" disabled={record.status === 'signed'} onClick={() => {
+              const next = deleteUtterance(record, utterance.id, new Date().toISOString());
+              void commit(next);
+              offerUndo('Note deleted', () => commit(record));
+            }}>Delete</button>
           </div>
           {utterance.transcriptionStatus === 'failed' && utterance.audioUri ? (
             <button type="button" disabled={busy || record.status === 'signed'} onClick={() => void retry(utterance)}>Transcribe saved audio</button>
