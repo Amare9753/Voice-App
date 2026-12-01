@@ -1,4 +1,6 @@
+import { useEffect, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
+import { a11ySnapshot, runUndo, subscribeA11y } from '../a11y';
 import { go, type Route } from '../route';
 
 export function tabFor(route: Route): 'notebook' | 'templates' | 'settings' | null {
@@ -10,20 +12,38 @@ export function tabFor(route: Route): 'notebook' | 'templates' | 'settings' | nu
 
 export function AppShell({ route, children }: { route: Route; children: ReactNode }) {
   const tab = tabFor(route);
+  const status = useSyncExternalStore(subscribeA11y, a11ySnapshot, a11ySnapshot);
+  useEffect(() => {
+    const main = document.querySelector('main');
+    const heading = main?.querySelector('h1, .title-tap');
+    if (heading instanceof HTMLElement) {
+      if (!heading.hasAttribute('tabindex')) heading.tabIndex = -1;
+      heading.focus();
+    }
+  }, [route]);
   return (
     <div className={tab ? 'app-shell' : 'app-shell bare'}>
-      {children}
+      <a className="sr" href="#main">Skip to content</a>
+      <div id="main">{children}</div>
+      <p className="sr" aria-live="polite" aria-atomic="true">{status.live}</p>
+      {status.banner ? <p className="alert-banner" role="status">{status.banner}</p> : null}
+      {status.undo ? (
+        <div className="undo-bar" role="status">
+          <span>{status.undo.label}</span>
+          <button type="button" onClick={() => void runUndo()}>Undo</button>
+        </div>
+      ) : null}
       {tab ? (
         <nav className="tabbar" aria-label="Primary">
-          <button type="button" className={tab === 'notebook' ? 'tab on' : 'tab'} onClick={() => go({ name: 'home' })}>
+          <button type="button" className={tab === 'notebook' ? 'tab on' : 'tab'} aria-current={tab === 'notebook' ? 'page' : undefined} onClick={() => go({ name: 'home' })}>
             <NotebookIcon />
             Notebook
           </button>
-          <button type="button" className={tab === 'templates' ? 'tab on' : 'tab'} onClick={() => go({ name: 'templates' })}>
+          <button type="button" className={tab === 'templates' ? 'tab on' : 'tab'} aria-current={tab === 'templates' ? 'page' : undefined} onClick={() => go({ name: 'templates' })}>
             <TemplateIcon />
             Templates
           </button>
-          <button type="button" className={tab === 'settings' ? 'tab on' : 'tab'} onClick={() => go({ name: 'settings' })}>
+          <button type="button" className={tab === 'settings' ? 'tab on' : 'tab'} aria-current={tab === 'settings' ? 'page' : undefined} onClick={() => go({ name: 'settings' })}>
             <SettingsIcon />
             Settings
           </button>

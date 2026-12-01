@@ -6,6 +6,8 @@ import { formatStamp } from '@core/domain/integrity';
 import type { ElnSectionId, SessionRecord } from '@core/domain/types';
 import { useNotebook } from '../notebook';
 import { formatBytes } from '@core/domain/attachments';
+import { trackedSave } from '../a11y';
+import { AutosaveNote } from '../Autosave';
 import { storeAttachment } from '../files';
 import { attachPhoto, PhotoFigures, useEntryPhotos } from '../photos';
 import { SpokenTableView, tablesFor } from './SpokenTables';
@@ -63,6 +65,7 @@ export function EntryView({ id }: { id: string }) {
 
   return (
     <main className="page entry-page" id="entry-view">
+      <AutosaveNote />
       <header className="page-head tight">
         <button type="button" className="text-btn" onClick={() => go({ name: 'home' })}>Notebook</button>
         <div className="title-row">
@@ -235,7 +238,7 @@ export function EntryView({ id }: { id: string }) {
     if (!record || !file) return;
     try {
       const stored = await storeAttachment(db, record, file, photoSection);
-      await db.saveSession(stored.record);
+      await trackedSave(() => db.saveSession(stored.record));
       setRecord(stored.record);
       setMessage(stored.warning ?? (record.status === 'signed' ? 'File signed into an addendum. The original fingerprint is unchanged.' : 'File attached.'));
     } catch (error) {
@@ -247,7 +250,7 @@ export function EntryView({ id }: { id: string }) {
     if (!record || !file) return;
     try {
       const next = await attachPhoto(db, record, file, photoSection, caption);
-      await db.saveSession(next);
+      await trackedSave(() => db.saveSession(next));
       setRecord(next);
       setCaption('');
       setMessage('Photo signed into an addendum. The original fingerprint is unchanged.');
@@ -261,7 +264,7 @@ export function EntryView({ id }: { id: string }) {
     try {
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
       const next = addAddendum(record, { id: createId(), text: addendum, author, now: new Date().toISOString(), timeZone });
-      await db.saveSession(next);
+      await trackedSave(() => db.saveSession(next));
       setRecord(next);
       setAddendum('');
       setMessage('Addendum signed. The original entry is unchanged.');

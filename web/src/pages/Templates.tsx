@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createId } from '@core/domain/ids';
 import { parseTemplateDocument, templateSteps } from '@core/domain/pcrTemplate';
 import type { ProtocolTemplate } from '@core/domain/types';
+import { offerUndo } from '../a11y';
 import { useNotebook } from '../notebook';
 import { readProtocolPdf } from '../protocol/readPdf';
 import { go } from '../route';
@@ -128,7 +129,11 @@ export function TemplateEditor({ id }: { id: string }) {
       <StepEditor steps={template.steps} onChange={(steps) => void save({ ...template, steps })} />
       {template.builtin ? <p className="meta">This built-in template cannot be deleted.</p> : (
         <button type="button" className="danger" onClick={() => {
-          void db.deleteTemplate(template.id).then(() => go({ name: 'templates' })).catch((error: unknown) => {
+          const snapshot = template;
+          void db.deleteTemplate(template.id).then(() => {
+            offerUndo('Template deleted', async () => { await db.saveTemplate(snapshot); });
+            go({ name: 'templates' });
+          }).catch((error: unknown) => {
             setMessage(error instanceof Error ? error.message : 'Could not delete that template.');
           });
         }}>Delete template</button>

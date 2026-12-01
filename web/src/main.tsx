@@ -2,12 +2,13 @@ import { Buffer } from 'buffer';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
+import { applyAppearance, watchAppearance } from './a11y';
 import { App } from './App';
 import './styles.css';
 import './design.css';
 
-const savedTheme = localStorage.getItem('voice-theme');
-document.documentElement.dataset.theme = savedTheme === 'dark' ? 'dark' : 'light';
+applyAppearance();
+watchAppearance();
 
 const globalScope = globalThis as typeof globalThis & { Buffer?: typeof Buffer };
 if (!globalScope.Buffer) globalScope.Buffer = Buffer;

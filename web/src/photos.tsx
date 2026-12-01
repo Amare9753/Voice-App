@@ -107,7 +107,7 @@ export function useEntryPhotos(db: NotebookDb, record: SessionRecord | null): Sh
   return photos;
 }
 
-export function PhotoFigures({ photos, section, addendum = false }: { photos: ShownPhoto[]; section?: ElnSectionId; addendum?: boolean }) {
+export function PhotoFigures({ photos, section, addendum = false, onRemove }: { photos: ShownPhoto[]; section?: ElnSectionId; addendum?: boolean; onRemove?: (id: string) => void }) {
   const shown = photos.filter((photo) => photo.addendum === addendum && (addendum || !section || photo.section === section));
   if (shown.length === 0) return null;
   const prior = photos.filter((photo) => !photo.addendum).length;
@@ -119,6 +119,7 @@ export function PhotoFigures({ photos, section, addendum = false }: { photos: Sh
           <figure key={photo.id} className="photo-figure">
             <img className="photo" alt={photo.caption} src={photo.url} />
             <figcaption className="meta">Figure {number}. {photo.caption}</figcaption>
+            {onRemove && !photo.addendum ? <button type="button" className="text-btn" onClick={() => onRemove(photo.id)}>Remove photo</button> : null}
           </figure>
         );
       })}

@@ -4,6 +4,8 @@ import { signOff, signOffBlockers } from '@core/domain/session';
 import { ENTRY_MEANING_STATEMENT } from '@core/domain/types';
 import type { ElnSectionId, SessionRecord } from '@core/domain/types';
 import { useNotebook } from '../notebook';
+import { announce, trackedSave } from '../a11y';
+import { AutosaveNote } from '../Autosave';
 import { storeAttachment } from '../files';
 import { attachPhoto, PhotoFigures, useEntryPhotos } from '../photos';
 import { go } from '../route';
@@ -39,7 +41,7 @@ export function GuidedReview({ id }: { id: string }) {
 
   async function commit(next: SessionRecord) {
     setRecord(next);
-    await db.saveSession(next);
+    await trackedSave(() => db.saveSession(next));
   }
 
   async function onFile(file: File | undefined) {
@@ -74,6 +76,7 @@ export function GuidedReview({ id }: { id: string }) {
       const next = await sealSignedEntry(signed);
       await db.setSetting('researcherName', name.trim());
       await db.saveSession(next);
+      announce('Entry signed');
       go({ name: 'export', id: next.id });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not sign.');
@@ -83,6 +86,7 @@ export function GuidedReview({ id }: { id: string }) {
   if (!record) return <main className="page"><p>Opening review…</p></main>;
   return (
     <main className="page focus-page" id="guided-review">
+      <AutosaveNote />
       <header className="page-head tight">
         <button type="button" className="text-btn" onClick={() => go({ name: 'record', sessionId: record.id })}>Recording</button>
         <h1>Review</h1>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { createId } from '@core/domain/ids';
 import { addSpokenRow, deleteSpokenRow, editSpokenCell } from '@core/domain/session';
+import { offerUndo } from '../a11y';
 import type { ElnSectionId, SessionRecord, SpokenTable } from '@core/domain/types';
 
 export function tablesFor(record: SessionRecord, section: ElnSectionId, addendum = false): SpokenTable[] {
@@ -44,7 +45,7 @@ export function SpokenTableView({
                         onBlur={() => setOpen(null)}
                       />
                     ) : (
-                      <button type="button" className="cell-tap" disabled={!editable} onClick={() => setOpen(key)}>
+                      <button type="button" className="cell-tap" disabled={!editable} aria-label={`${header}: ${cell.text || (cell.uncertain ? 'unplaced' : 'empty')}`} onClick={() => setOpen(key)}>
                         {cell.text || (cell.uncertain ? 'Unplaced' : '—')}
                       </button>
                     )}
@@ -53,7 +54,11 @@ export function SpokenTableView({
               })}
               {editable && commit ? (
                 <td className="row-delete">
-                  <button type="button" className="text-btn" onClick={() => void commit(deleteSpokenRow(record, table.id, row.id, new Date().toISOString()))}>Delete row</button>
+                  <button type="button" className="text-btn" onClick={() => {
+                    const next = deleteSpokenRow(record, table.id, row.id, new Date().toISOString());
+                    void commit(next);
+                    offerUndo('Row deleted', () => commit(record));
+                  }}>Delete row</button>
                 </td>
               ) : null}
             </tr>
