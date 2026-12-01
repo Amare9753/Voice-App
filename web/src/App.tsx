@@ -1,18 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Capture } from './pages/Capture';
 import { EntryView } from './pages/EntryMock';
+import { ExportSheet } from './pages/ExportSheet';
+import { GuidedReview } from './pages/GuidedReview';
 import { ModelPage } from './pages/Model';
 import { NotebookHome } from './pages/NotebookHome';
 import { ProtocolEditor, Protocols } from './pages/Protocols';
 import { RecordScreen } from './pages/RecordMock';
-import { Review } from './pages/Review';
 import { SettingsPage } from './pages/Settings';
 import { TemplateEditor, Templates } from './pages/Templates';
 import { VocabularyPage } from './pages/Vocabulary';
 import { NotebookProvider } from './notebook';
 import { parseHash, type Route } from './route';
 import { AppShell } from './shell/AppShell';
-import { RecordingProvider } from './shell/recording';
 
 export function App() {
   const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash));
@@ -24,7 +24,8 @@ export function App() {
 
   let page = <NotebookHome />;
   if (route.name === 'capture') page = <Capture id={route.id} />;
-  if (route.name === 'review') page = <Review id={route.id} />;
+  if (route.name === 'review') page = <GuidedReview id={route.id} />;
+  if (route.name === 'export') page = <ExportSheet id={route.id} />;
   if (route.name === 'vocabulary') page = <VocabularyPage />;
   if (route.name === 'model') page = <ModelPage />;
   if (route.name === 'protocols') page = <Protocols sessionId={route.sessionId} />;
@@ -37,9 +38,7 @@ export function App() {
 
   return (
     <NotebookProvider>
-      <RecordingProvider>
-        <AppShell route={route}>{page}</AppShell>
-      </RecordingProvider>
+      <AppShell route={route}>{page}</AppShell>
     </NotebookProvider>
   );
 }

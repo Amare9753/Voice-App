@@ -49,7 +49,7 @@ export function SettingsPage() {
           <i />
         </button>
       </section>
-      <p className="fine">Version 0.6.0. Stays on this phone.</p>
+      <p className="fine">Version 0.7.0. Stays on this phone.</p>
     </main>
   );
 }

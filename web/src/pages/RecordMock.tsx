@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { createId } from '@core/domain/ids';
-import { createEmptySession, setSectionLock } from '@core/domain/session';
+import { setSectionLock } from '@core/domain/session';
 import { buildAsrPrompt } from '@core/domain/vocabulary';
 import { encodeWav, floatToPcm16, resampleFloat32 } from '@core/domain/wav';
 import { transcribeClip } from '@core/services/capture/transcribeClip';
 import type { ElnSectionId, SectionId, SessionRecord, VocabularyEntry } from '@core/domain/types';
 import { BenchRecorder } from '../audio/recorder';
 import { useNotebook } from '../notebook';
+import { go } from '../route';
 import { transcribeSamples } from '../speech/whisperWeb';
-import { useRecording } from '../shell/recording';
 
 const SECTIONS: ElnSectionId[] = ['objective', 'materials', 'procedure', 'observations', 'results', 'conclusion'];
 const LABELS: Record<ElnSectionId, string> = {
@@ -31,12 +31,14 @@ const BARS = [8, 14, 22, 18, 30, 36, 24, 40, 28, 16, 34, 42, 26, 18, 32, 38, 20,
 
 export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   const db = useNotebook();
-  const recording = useRecording();
   const [section, setSection] = useState<ElnSectionId>('observations');
+  const [listening, setListening] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [status, setStatus] = useState('Ready');
   const [lines, setLines] = useState<Array<{ id: string; section: string; text: string }>>([]);
-  const [title, setTitle] = useState('A new entry');
+  const [title, setTitle] = useState('');
+  const [templateName, setTemplateName] = useState('');
+  const [hasContent, setHasContent] = useState(false);
   const recordRef = useRef<SessionRecord | null>(null);
   const vocabRef = useRef<VocabularyEntry[]>([]);
   const recorderRef = useRef(new BenchRecorder());
@@ -46,12 +48,25 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     let active = true;
     void (async () => {
       vocabRef.current = await db.listVocabulary();
-      if (!sessionId) return;
+      if (!sessionId) {
+        go({ name: 'home' });
+        return;
+      }
       const loaded = await db.getSession(sessionId);
-      if (!active || !loaded) return;
+      if (!active) return;
+      if (!loaded) {
+        go({ name: 'home' });
+        return;
+      }
+      if (loaded.status === 'signed') {
+        go({ name: 'entry', id: loaded.id, phase: 'review' });
+        return;
+      }
       recordRef.current = loaded;
-      setTitle(labelFor(loaded));
+      setTitle(loaded.title);
+      setTemplateName(loaded.eln?.templateName || 'Note');
       setLines(feedLines(loaded));
+      setHasContent(entryHasContent(loaded));
       if (loaded.eln?.openSection) setSection(loaded.eln.openSection);
     })();
     return () => {
@@ -60,25 +75,15 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   }, [db, sessionId]);
 
   useEffect(() => {
-    if (!recording.listening) return;
+    if (!listening) return;
     const started = Date.now();
     const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 250);
     return () => window.clearInterval(timer);
-  }, [recording.listening]);
+  }, [listening]);
 
   useEffect(() => {
     document.querySelector('#record-screen .chip.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   }, [section]);
-
-  async function ensureSession(): Promise<SessionRecord> {
-    if (recordRef.current) return recordRef.current;
-    const now = new Date().toISOString();
-    const created = createEmptySession({ id: createId(), title: 'Bench note', now });
-    await db.saveSession(created);
-    recordRef.current = created;
-    setTitle(labelFor(created));
-    return created;
-  }
 
   async function choose(next: ElnSectionId) {
     setSection(next);
@@ -92,16 +97,15 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   }
 
   async function begin() {
-    if (listeningRef.current) return;
+    if (listeningRef.current || !recordRef.current || recordRef.current.status === 'signed') return;
     try {
-      await ensureSession();
       listeningRef.current = true;
-      recording.setListening(true);
+      setListening(true);
       setStatus('Recording');
       await recorderRef.current.start(() => undefined);
     } catch (error) {
       listeningRef.current = false;
-      recording.setListening(false);
+      setListening(false);
       setStatus(error instanceof Error ? error.message : 'Microphone unavailable.');
     }
   }
@@ -109,7 +113,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   async function finish() {
     if (!listeningRef.current) return;
     listeningRef.current = false;
-    recording.setListening(false);
+    setListening(false);
     const taken = recorderRef.current.takeSamples();
     await recorderRef.current.stop();
     const current = recordRef.current;
@@ -144,6 +148,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     recordRef.current = result.record;
     await db.saveSession(result.record);
     setLines(feedLines(result.record));
+    setHasContent(entryHasContent(result.record));
     setStatus(result.notice ?? 'Saved on this phone');
   }
 
@@ -152,17 +157,11 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     else void begin();
   }
 
-  const toggleRef = useRef(toggle);
-  toggleRef.current = toggle;
-
   useEffect(() => {
-    const unbind = recording.bind(() => toggleRef.current());
-    if (recording.takePending()) void begin();
     return () => {
-      unbind();
       if (listeningRef.current) {
         listeningRef.current = false;
-        recording.setListening(false);
+        setListening(false);
         void recorderRef.current.stop();
       }
     };
@@ -175,11 +174,13 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   return (
     <main className="page record-page" id="record-screen">
       <header className="page-head tight">
-        <p className={recording.listening ? 'eyebrow live-label' : 'eyebrow'}><i /> {recording.listening ? 'Recording' : 'Ready'}</p>
-        <h1>{recording.listening ? clock : '00:00'}</h1>
-        <p className="subhead">{title}</p>
+        <button type="button" className="text-btn" onClick={() => { if (listeningRef.current) void finish(); go({ name: 'home' }); }}>Notebook</button>
+        <p className={listening ? 'eyebrow live-label' : 'eyebrow'}><i /> {listening ? 'Recording' : 'Ready'}</p>
+        <h1>{title || 'Entry'}</h1>
+        <p className="subhead">{templateName}</p>
       </header>
-      <div className={recording.listening ? 'wave live' : 'wave'} aria-hidden="true">
+      <p className="timer">{listening ? clock : '00:00'}</p>
+      <div className={listening ? 'wave live' : 'wave'} aria-hidden="true">
         {BARS.map((height, index) => <span key={index} style={{ height }} />)}
       </div>
       <p className="chip-label">Routing to</p>
@@ -201,12 +202,21 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
           </p>
         ))}
       </section>
+      <div className="record-dock">
+        <button type="button" id="record-toggle" className={listening ? 'record-go stop' : 'record-go'} aria-label={listening ? 'Stop' : 'Record'} onClick={toggle}>
+          {listening ? <span className="tab-record-square" /> : <span className="tab-record-dot" />}
+        </button>
+        <button type="button" id="record-sign" className="btn primary" disabled={listening || !hasContent} onClick={() => { if (sessionId) go({ name: 'review', id: sessionId }); }}>Sign</button>
+      </div>
     </main>
   );
 }
 
-function labelFor(record: SessionRecord): string {
-  return record.eln?.entryId ? `${record.eln.entryId} · ${record.title}` : record.title;
+function entryHasContent(record: SessionRecord): boolean {
+  if (record.photos.length > 0) return true;
+  if (record.utterances.some((item) => (item.authoredText || item.rawText).trim())) return true;
+  if (record.eln && (record.eln.blocks.length > 0 || record.eln.deviations.length > 0)) return true;
+  return false;
 }
 
 function feedLines(record: SessionRecord): Array<{ id: string; section: string; text: string }> {

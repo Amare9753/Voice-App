@@ -21,6 +21,7 @@ export function ElnPanel({
   signed,
   busy,
   onExport,
+  embedded = false,
 }: {
   record: SessionRecord;
   commit: (next: SessionRecord) => Promise<void>;
@@ -28,6 +29,7 @@ export function ElnPanel({
   signed: boolean;
   busy: boolean;
   onExport: (format: ExportFormat) => void;
+  embedded?: boolean;
 }) {
   const entry = record.eln;
   const [openId, setOpenId] = useState<string | null>(null);
@@ -45,17 +47,21 @@ export function ElnPanel({
 
   return (
     <section id="entry-review" className="entry">
-      <h2>Notebook entry</h2>
-      <label className="field"><span>Entry ID</span>
-        <input type="text" disabled={signed} value={entry.entryId} onChange={(event) => setRecord({ ...record, eln: { ...entry, entryId: event.target.value } })} onBlur={() => { if (!signed) void commit(updateElnHeader(record, { entryId: entry.entryId }, new Date().toISOString())); }} />
-      </label>
-      <label className="field"><span>Project</span>
-        <input type="text" disabled={signed} value={entry.project} placeholder="Project" onChange={(event) => setRecord({ ...record, eln: { ...entry, project: event.target.value } })} onBlur={() => { if (!signed) void commit(updateElnHeader(record, { project: entry.project }, new Date().toISOString())); }} />
-      </label>
-      <label className="field"><span>Date</span>
-        <input type="text" disabled={signed} value={entry.recordedOn} onChange={(event) => setRecord({ ...record, eln: { ...entry, recordedOn: event.target.value } })} onBlur={() => { if (!signed) void commit(updateElnHeader(record, { recordedOn: entry.recordedOn }, new Date().toISOString())); }} />
-      </label>
-      <p className="meta">{entry.protocolReference}</p>
+      {embedded ? null : <h2>Notebook entry</h2>}
+      {embedded ? null : (
+        <>
+          <label className="field"><span>Entry ID</span>
+            <input type="text" disabled={signed} value={entry.entryId} onChange={(event) => setRecord({ ...record, eln: { ...entry, entryId: event.target.value } })} onBlur={() => { if (!signed) void commit(updateElnHeader(record, { entryId: entry.entryId }, new Date().toISOString())); }} />
+          </label>
+          <label className="field"><span>Project</span>
+            <input type="text" disabled={signed} value={entry.project} placeholder="Project" onChange={(event) => setRecord({ ...record, eln: { ...entry, project: event.target.value } })} onBlur={() => { if (!signed) void commit(updateElnHeader(record, { project: entry.project }, new Date().toISOString())); }} />
+          </label>
+          <label className="field"><span>Date</span>
+            <input type="text" disabled={signed} value={entry.recordedOn} onChange={(event) => setRecord({ ...record, eln: { ...entry, recordedOn: event.target.value } })} onBlur={() => { if (!signed) void commit(updateElnHeader(record, { recordedOn: entry.recordedOn }, new Date().toISOString())); }} />
+          </label>
+          <p className="meta">{entry.protocolReference}</p>
+        </>
+      )}
       {unmatched > 0 ? <p className="banner warn">Some dictated text is not in a section or step. Tap it to move it. It is kept, not dropped.</p> : null}
 
       {SECTIONS.map((section) => {
@@ -144,7 +150,7 @@ export function ElnPanel({
         </div>
       ) : null}
 
-      {signed ? (
+      {signed && !embedded ? (
         <>
           <h2>Entry export</h2>
           <div className="row">

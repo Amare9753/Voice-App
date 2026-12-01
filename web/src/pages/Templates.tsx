@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react';
 import { createId } from '@core/domain/ids';
-import { nextEntryId } from '@core/domain/eln';
 import { parseTemplateDocument, templateSteps } from '@core/domain/pcrTemplate';
-import { createEmptySession, startElnEntry } from '@core/domain/session';
 import type { ProtocolTemplate } from '@core/domain/types';
 import { useNotebook } from '../notebook';
 import { readProtocolPdf } from '../protocol/readPdf';
 import { go } from '../route';
 import { StepEditor } from './StepEditor';
+import { startEntry } from './startEntry';
 
 export function Templates() {
   const db = useNotebook();
@@ -73,7 +72,7 @@ export function Templates() {
           <article key={template.id} className="lib-card">
             <strong>{template.name}</strong>
             <span className="meta">{template.builtin ? 'Built in' : template.fileName} · {template.steps.length} steps</span>
-            <button type="button" className="btn primary" onClick={() => void useTemplate(db, template)}>Use template</button>
+              <button type="button" className="btn primary" onClick={() => void startEntry(db, template)}>Use template</button>
             <button type="button" className="text-btn" onClick={() => go({ name: 'template', id: template.id })}>Edit steps</button>
           </article>
         ))}
@@ -101,7 +100,7 @@ export function TemplateEditor({ id }: { id: string }) {
     <main className="screen" id="template-editor">
       <div className="row">
         <button type="button" className="ghost" onClick={() => go({ name: 'templates' })}>Templates</button>
-        <button type="button" onClick={() => void useTemplate(db, template)}>Use template</button>
+        <button type="button" onClick={() => void startEntry(db, template)}>Use template</button>
       </div>
       <label className="field">
         <span>Name</span>
@@ -137,18 +136,4 @@ export function TemplateEditor({ id }: { id: string }) {
       {message ? <p className="banner warn">{message}</p> : null}
     </main>
   );
-}
-
-async function useTemplate(db: ReturnType<typeof useNotebook>, template: ProtocolTemplate) {
-  const sessions = await db.listSessions();
-  const year = new Date().getUTCFullYear();
-  const existing = await Promise.all(sessions.map(async (session) => (await db.getSession(session.id))?.eln?.entryId ?? ''));
-  const now = new Date().toISOString();
-  const record = startElnEntry(
-    createEmptySession({ id: createId(), title: template.name, now }),
-    template,
-    { entryId: nextEntryId(existing, year), now },
-  );
-  await db.saveSession(record);
-  go({ name: 'record', sessionId: record.id });
 }

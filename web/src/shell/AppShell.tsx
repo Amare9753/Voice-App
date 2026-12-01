@@ -1,22 +1,20 @@
 import type { ReactNode } from 'react';
 import { go, type Route } from '../route';
-import { useRecording } from './recording';
 
-export function tabFor(route: Route): 'notebook' | 'templates' | 'record' | 'settings' {
+export function tabFor(route: Route): 'notebook' | 'templates' | 'settings' | null {
+  if (route.name === 'record' || route.name === 'review' || route.name === 'export') return null;
   if (route.name === 'templates' || route.name === 'template') return 'templates';
-  if (route.name === 'record') return 'record';
   if (route.name === 'settings' || route.name === 'vocabulary' || route.name === 'model') return 'settings';
   return 'notebook';
 }
 
 export function AppShell({ route, children }: { route: Route; children: ReactNode }) {
   const tab = tabFor(route);
-  const recording = useRecording();
   return (
-    <div className="app-shell">
+    <div className={tab ? 'app-shell' : 'app-shell bare'}>
       {children}
-      <nav className="tabbar" aria-label="Primary">
-        <div className="tab-side">
+      {tab ? (
+        <nav className="tabbar" aria-label="Primary">
           <button type="button" className={tab === 'notebook' ? 'tab on' : 'tab'} onClick={() => go({ name: 'home' })}>
             <NotebookIcon />
             Notebook
@@ -25,18 +23,12 @@ export function AppShell({ route, children }: { route: Route; children: ReactNod
             <TemplateIcon />
             Templates
           </button>
-        </div>
-        <span className="tab-gap" />
-        <div className="tab-side end">
           <button type="button" className={tab === 'settings' ? 'tab on' : 'tab'} onClick={() => go({ name: 'settings' })}>
             <SettingsIcon />
             Settings
           </button>
-        </div>
-        <button type="button" className={recording.listening ? 'tab-record stop' : tab === 'record' ? 'tab-record on' : 'tab-record'} aria-label={recording.listening ? 'Stop' : 'Record'} onClick={recording.toggle}>
-          {recording.listening ? <span className="tab-record-square" /> : <span className="tab-record-dot" />}
-        </button>
-      </nav>
+        </nav>
+      ) : null}
     </div>
   );
 }

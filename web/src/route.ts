@@ -10,7 +10,8 @@ export type Route =
   | { name: 'template'; id: string }
   | { name: 'record'; sessionId: string | null }
   | { name: 'settings' }
-  | { name: 'entry'; id: string; phase: 'review' | 'sign' };
+  | { name: 'entry'; id: string; phase: 'review' | 'sign' }
+  | { name: 'export'; id: string };
 
 export function parseHash(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
@@ -23,6 +24,7 @@ export function parseHash(hash: string): Route {
   if (name === 'record') return { name, sessionId: id ?? null };
   if (name === 'settings') return { name };
   if (name === 'entry' && id) return { name, id, phase: link === 'sign' ? 'sign' : 'review' };
+  if (name === 'export' && id) return { name, id };
   if (name === 'vocabulary' || name === 'model') return { name };
   return { name: 'home' };
 }
@@ -33,6 +35,7 @@ export function go(route: Route): void {
   else if (route.name === 'vocabulary' || route.name === 'model' || route.name === 'templates' || route.name === 'settings') hash = `#/${route.name}`;
   else if (route.name === 'record') hash = route.sessionId ? `#/record/${encodeURIComponent(route.sessionId)}` : '#/record';
   else if (route.name === 'entry') hash = route.phase === 'sign' ? `#/entry/${encodeURIComponent(route.id)}/sign` : `#/entry/${encodeURIComponent(route.id)}`;
+  else if (route.name === 'export') hash = `#/export/${encodeURIComponent(route.id)}`;
   else if (route.name === 'template') hash = `#/template/${encodeURIComponent(route.id)}`;
   else if (route.name === 'protocols') hash = route.sessionId ? `#/protocols/for/${encodeURIComponent(route.sessionId)}` : '#/protocols';
   else if (route.name === 'protocol') {
