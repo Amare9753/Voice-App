@@ -911,6 +911,28 @@ th { color: var(--muted); font-weight: 650; background: var(--surface); }
 }
 .record-dock .btn { flex: 1; min-height: 56px; }
 .record-dock.recording { justify-content: center; }
+.listen-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  font-weight: 750;
+}
+.listen-state i {
+  width: 14px;
+  height: 14px;
+  border-radius: 99px;
+  background: var(--muted);
+  flex: none;
+}
+.listen-state.listening i { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.listen-state.recording { color: #9f2d2d; }
+.listen-state.recording i { background: #9f2d2d; border-radius: 3px; }
+.listen-state.interrupted { color: var(--warn-ink, #8f2433); }
+.listen-state.interrupted i { background: var(--warn-ink, #8f2433); }
+.command-list { margin: 0; padding-left: 18px; }
+.command-list li { margin: 6px 0; }
+#listen-toggle { flex: 1; }
 .app-shell .record-dock.recording .record-go {
   width: 96px;
   height: 96px;

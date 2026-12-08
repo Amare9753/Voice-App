@@ -31,6 +31,7 @@ export function SettingsPage() {
   const [check, setCheck] = useState<VerificationResult | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [commandsOn, setCommandsOn] = useState(() => localStorage.getItem('voice-commands') !== '0');
+  const [requireStart, setRequireStart] = useState(() => localStorage.getItem('voice-require-start') !== '0');
   const [terms, setTerms] = useState<VocabularyEntry[]>([]);
   const [heard, setHeard] = useState('');
   const [written, setWritten] = useState('');
@@ -103,6 +104,13 @@ export function SettingsPage() {
               localStorage.setItem('voice-commands', event.target.checked ? '1' : '0');
             }} />
           </label>
+          <label className="switch">Require start recording
+            <input type="checkbox" checked={requireStart} onChange={(event) => {
+              setRequireStart(event.target.checked);
+              localStorage.setItem('voice-require-start', event.target.checked ? '1' : '0');
+            }} />
+          </label>
+          <p className="meta">When this is on, speech is saved only after you say start recording, until you say stop recording.</p>
           <LearnMore about="voice commands"><p className="meta">{COMMAND_DETAILS}</p></LearnMore>
         </div>
         <div id="vocabulary">
