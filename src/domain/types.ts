@@ -100,7 +100,7 @@ export interface TimerEvent {
   notificationId: string | null;
 }
 
-export type CommandKind = 'set-section' | 'start-timer' | 'stop-timer' | 'cancel-timer' | 'take-photo' | 'next-step' | 'previous-step' | 'pause' | 'resume' | 'stop-recording' | 'go-section';
+export type CommandKind = 'set-section' | 'start-timer' | 'stop-timer' | 'cancel-timer' | 'take-photo' | 'next-step' | 'previous-step' | 'pause' | 'resume' | 'stop-recording' | 'start-recording' | 'go-section' | 'go-step' | 'go-cycler' | 'enter-bench' | 'exit-bench' | 'new-table' | 'review' | 'export' | 'sign-entry' | 'scratch-that' | 'undo' | 'what-can-i-say' | 'where-am-i' | 'stop-listening';
 
 export interface CommandLog {
   id: string;

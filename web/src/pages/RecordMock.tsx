@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { createId } from '@core/domain/ids';
 import { INITIAL_VAD, nextVad, rmsPcm16 } from '@core/domain/vad';
+import { commandChip, signingRequiresTap, VOICE_COMMAND_HELP } from '@core/domain/benchCommands';
 import { interpretHeard } from '@core/domain/heard';
-import { deleteUtterance, editPhotoCaption, reconcileTimers, renameSession, setSectionLock } from '@core/domain/session';
+import { findStep } from '@core/domain/protocol';
+import { addTimer, deleteUtterance, editPhotoCaption, reconcileTimers, renameSession, setSectionLock, settleLatestTimer } from '@core/domain/session';
+import { commitSegment, joinDictation, openGate, receiveUtterance, scratchLastParagraph, undoSnapshot } from '@core/domain/voiceControl';
+import { parseSpokenTable } from '@core/domain/spokenTable';
 import { floatToPcm16 } from '@core/domain/wav';
 import { recordingChrome } from '@core/domain/presentation';
 import { defaultExperimentTitle } from './startEntry';
@@ -44,6 +48,9 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   const db = useNotebook();
   const [section, setSection] = useState<ElnSectionId>('objective');
   const [listening, setListening] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const [interrupted, setInterrupted] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [status, setStatus] = useState('Ready');
   const [lines, setLines] = useState<Array<{ id: string; section: string; text: string }>>([]);
@@ -74,6 +81,12 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   const vocabRef = useRef<VocabularyEntry[]>([]);
   const recorderRef = useRef(new BenchRecorder());
   const listeningRef = useRef(false);
+  const writingRef = useRef(false);
+  const gateRef = useRef(openGate(typeof localStorage === 'undefined' || localStorage.getItem('voice-require-start') !== '0'));
+  const undoRef = useRef<SessionRecord[]>([]);
+  const sectionRef = useRef<ElnSectionId>('objective');
+  const tableNextRef = useRef(false);
+  const ingestRef = useRef<(text: string) => Promise<void>>(async () => undefined);
 
   useEffect(() => {
     let active = true;
@@ -162,9 +175,20 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     try {
       listeningRef.current = true;
       setListening(true);
-      setStatus('Recording');
-      cue('start');
-      announce('Recording started');
+      setInterrupted(false);
+      const writingNow = writingRef.current || !requireStart();
+      if (!requireStart()) {
+        writingRef.current = true;
+        setWriting(true);
+        gateRef.current = { requireStart: false, writing: true, chunks: [] };
+      }
+      setStatus(writingNow ? 'Recording' : 'Listening');
+      if (!writingRef.current) {
+        announce('Listening. Commands only.');
+      } else if (!requireStart()) {
+        cue('start');
+        announce('Recording started');
+      }
       const current = recordRef.current;
       if (current) void trackedSave(() => db.saveSession(current));
       vadRef.current = INITIAL_VAD;
@@ -185,8 +209,8 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
         const pcm = floatToPcm16(frame);
         const vad = nextVad(vadRef.current, rmsPcm16(pcm), (frame.length / Math.max(1, sampleRate)) * 1000);
         vadRef.current = vad.state;
-        if (vad.speechEnded) void consume(true);
-      });
+        if (vad.speechEnded || recorderRef.current.pendingSeconds() > 12) void consume(true);
+      }, () => { void interrupt(); });
     } catch (error) {
       listeningRef.current = false;
       setListening(false);
@@ -195,19 +219,360 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   }
 
   async function finish() {
-    const wasListening = listeningRef.current;
-    await consume(false);
-    if (wasListening) {
-      cue('stop');
+    await stopListening();
+  }
+
+  function requireStart(): boolean {
+    return localStorage.getItem('voice-require-start') !== '0';
+  }
+
+  function remember() {
+    const current = recordRef.current;
+    if (current) undoRef.current = [...undoRef.current.slice(-19), current];
+  }
+
+  async function interrupt() {
+    if (!listeningRef.current && !writingRef.current) return;
+    const partial = joinDictation(gateRef.current.chunks);
+    listeningRef.current = false;
+    writingRef.current = false;
+    setListening(false);
+    setWriting(false);
+    setInterrupted(true);
+    gateRef.current = { ...gateRef.current, writing: false, chunks: [] };
+    await recorderRef.current.stop();
+    if (partial) await saveParagraph(partial);
+    setStatus('Listening stopped — tap to resume');
+    announce('Listening stopped. Tap to resume.');
+  }
+
+  async function stopListening() {
+    if (writingRef.current) await closeGate();
+    const was = listeningRef.current;
+    listeningRef.current = false;
+    setListening(false);
+    setInterrupted(false);
+    if (was) await recorderRef.current.stop();
+    setStatus('Off');
+    announce('Listening stopped');
+  }
+
+  async function startWriting() {
+    writingRef.current = true;
+    setWriting(true);
+    setInterrupted(false);
+    gateRef.current = { requireStart: requireStart(), writing: true, chunks: [] };
+    cue('start');
+    announce('Recording');
+    flash('Recording');
+    setStatus('Recording');
+    if (!listeningRef.current) await begin();
+  }
+
+  async function closeGate() {
+    await consume(true);
+    if (!writingRef.current) return;
+    const decision = receiveUtterance(gateRef.current, 'stop recording', localStorage.getItem('voice-commands') !== '0');
+    gateRef.current = decision.gate;
+    writingRef.current = false;
+    setWriting(false);
+    if (decision.paragraph) await saveParagraph(decision.paragraph);
+    cue('stop');
+    announce('Recording stopped');
+    flash('Stopped');
+    if (listeningRef.current) announce('Listening. Commands only.');
+  }
+
+  async function saveParagraph(text: string) {
+    const current = recordRef.current;
+    if (!current || !text.trim()) return;
+    remember();
+    const now = new Date().toISOString();
+    const asTable = tableNextRef.current || /\blane\b/i.test(text);
+    tableNextRef.current = false;
+    if (asTable && current.eln && !benchRef.current) {
+      const parsed = parseSpokenTable(text, {
+        presets: current.eln.columnPresets ?? [],
+        section: sectionRef.current,
+        vocabulary: vocabRef.current,
+        nextId: createId,
+      });
+      if (parsed) {
+        const heard = interpretHeard(current, {
+          rawText: text,
+          vocabulary: vocabRef.current,
+          startedAt: now,
+          endedAt: now,
+          confidence: null,
+          audioUri: null,
+          audioStartMs: null,
+          audioEndMs: null,
+          createdBy: 'speech',
+        }, { next: createId }, { commandsEnabled: false, benchStep: null });
+        recordRef.current = heard.record;
+        setSaved(heard.record);
+        await trackedSave(() => db.saveSession(heard.record));
+        setLines(feedLines(heard.record));
+        setHasContent(entryHasContent(heard.record));
+        setChip('Table');
+        return;
+      }
+    }
+    const next = commitSegment(current, text, {
+      benchStep: benchRef.current ? stepNumber() : null,
+      now,
+      nextId: createId,
+      openSection: sectionRef.current,
+    });
+    recordRef.current = next;
+    setSaved(next);
+    await trackedSave(() => db.saveSession(next));
+    setLines(feedLines(next));
+    setHasContent(entryHasContent(next));
+    setSection(next.eln?.openSection || sectionRef.current);
+  }
+
+  async function runCommand(command: NonNullable<ReturnType<typeof receiveUtterance>['command']>) {
+    const chipText = commandChip(command);
+    setChip(chipText);
+    flash(chipText);
+    cue(command.type === 'start-recording' ? 'start' : command.type === 'stop-recording' ? 'stop' : command.type === 'start-timer' || command.type === 'cancel-timer' ? 'timer' : 'command');
+    if (command.type === 'start-recording') {
+      writingRef.current = true;
+      setWriting(true);
+      announce('Recording');
+      return;
+    }
+    if (command.type === 'stop-recording') {
+      writingRef.current = false;
+      setWriting(false);
       announce('Recording stopped');
+      return;
+    }
+    if (command.type === 'stop-listening') {
+      await stopListening();
+      return;
+    }
+    if (command.type === 'next-step') {
+      const label = moveStep(1);
+      if (label) announce(`Step changed. ${label}`);
+      return;
+    }
+    if (command.type === 'previous-step') {
+      const label = moveStep(-1);
+      if (label) announce(`Step changed. ${label}`);
+      return;
+    }
+    if (command.type === 'go-step') {
+      const steps = recordRef.current?.eln?.steps ?? [];
+      const match = findStep(steps, command.step);
+      const index = match ? steps.findIndex((step) => step.id === match.id) : -1;
+      if (index < 0) {
+        announce(`No step ${command.step}`);
+        return;
+      }
+      stepRef.current = index;
+      setStepIndex(index);
+      benchRef.current = true;
+      setBench(true);
+      announce(`Step ${index + 1} of ${steps.length}`);
+      return;
+    }
+    if (command.type === 'go-section') {
+      await choose(command.section);
+      announce(`Go to ${command.section}`);
+      return;
+    }
+    if (command.type === 'go-cycler') {
+      document.getElementById('cycler')?.scrollIntoView({ block: 'start' });
+      announce('Cycler program');
+      return;
+    }
+    if (command.type === 'enter-bench') {
+      benchRef.current = true;
+      setBench(true);
+      announce('Bench mode');
+      return;
+    }
+    if (command.type === 'exit-bench') {
+      benchRef.current = false;
+      setBench(false);
+      announce('Left bench mode');
+      return;
+    }
+    if (command.type === 'new-table') {
+      tableNextRef.current = true;
+      announce('New table. Dictate the rows, then say stop recording.');
+      if (!writingRef.current) await startWriting();
+      return;
+    }
+    if (command.type === 'take-photo') {
+      const input = document.getElementById('entry-photo') ?? document.getElementById('entry-photo-voice');
+      if (input instanceof HTMLInputElement) input.click();
+      announce('Photo. Tap the camera button if it did not open.');
+      return;
+    }
+    if (command.type === 'start-timer' || command.type === 'cancel-timer') {
+      const current = recordRef.current;
+      if (!current) return;
+      remember();
+      const now = new Date().toISOString();
+      const next = command.type === 'start-timer'
+        ? addTimer(current, {
+          id: createId(),
+          sessionId: current.id,
+          label: command.label,
+          durationMs: command.minutes * 60_000,
+          startedAt: now,
+          endedAt: null,
+          status: 'running',
+          source: 'voice',
+          commandId: null,
+          notificationId: null,
+        }, now)
+        : settleLatestTimer(current, 'cancelled', now);
+      recordRef.current = next;
+      setSaved(next);
+      setTimers(next.timers);
+      await trackedSave(() => db.saveSession(next));
+      if (command.type === 'start-timer') announce(`Timer ${command.label}`);
+      else announce('Timer cancelled');
+      return;
+    }
+    if (command.type === 'review') {
+      if (sessionId) go({ name: 'review', id: sessionId });
+      announce('Review');
+      return;
+    }
+    if (command.type === 'export') {
+      if (recordRef.current?.status === 'signed' && sessionId) go({ name: 'export', id: sessionId });
+      else announce('Sign the entry before export. Signing needs a tap.');
+      return;
+    }
+    if (command.type === 'sign-entry') {
+      if (signingRequiresTap(command) && sessionId) go({ name: 'review', id: sessionId });
+      announce('Signing needs a tap.');
+      return;
+    }
+    if (command.type === 'scratch-that') {
+      const current = recordRef.current;
+      if (!current) return;
+      const snapshot = current;
+      const next = scratchLastParagraph(current, new Date().toISOString());
+      recordRef.current = next;
+      setSaved(next);
+      setLines(feedLines(next));
+      await trackedSave(() => db.saveSession(next));
+      offerUndo('Last paragraph removed', async () => {
+        recordRef.current = snapshot;
+        setSaved(snapshot);
+        setLines(feedLines(snapshot));
+        await trackedSave(() => db.saveSession(snapshot));
+      });
+      announce('Last paragraph removed');
+      return;
+    }
+    if (command.type === 'undo') {
+      const undone = undoSnapshot(undoRef.current);
+      undoRef.current = undone.stack;
+      const restored = undone.record;
+      if (!restored) {
+        announce('Nothing to undo');
+        return;
+      }
+      recordRef.current = restored;
+      setSaved(restored);
+      setLines(feedLines(restored));
+      setTimers(restored.timers);
+      await trackedSave(() => db.saveSession(restored));
+      announce('Undone');
+      return;
+    }
+    if (command.type === 'what-can-i-say') {
+      setHelpOpen(true);
+      announce('Commands you can say');
+      return;
+    }
+    if (command.type === 'where-am-i') {
+      const steps = recordRef.current?.eln?.steps ?? [];
+      const place = benchRef.current && steps.length
+        ? `${sectionRef.current}, step ${stepRef.current + 1} of ${steps.length}`
+        : sectionRef.current;
+      announce(place);
+      flash(place);
+      setChip(place);
     }
   }
+
+  async function ingest(raw: string) {
+    const text = raw.trim();
+    if (!text) return;
+    const armed = requireStart();
+    gateRef.current = { ...gateRef.current, requireStart: armed };
+    const decision = receiveUtterance(gateRef.current, text, localStorage.getItem('voice-commands') !== '0');
+    gateRef.current = decision.gate;
+    writingRef.current = decision.gate.writing;
+    setWriting(decision.gate.writing);
+    if (!armed) {
+      const current = recordRef.current;
+      if (!current) return;
+      const now = new Date().toISOString();
+      const heard = interpretHeard(current, {
+        rawText: text,
+        vocabulary: vocabRef.current,
+        startedAt: now,
+        endedAt: now,
+        confidence: null,
+        audioUri: null,
+        audioStartMs: null,
+        audioEndMs: null,
+        createdBy: 'speech',
+      }, { next: createId }, {
+        commandsEnabled: localStorage.getItem('voice-commands') !== '0',
+        benchStep: benchRef.current ? stepNumber() : null,
+        paused: pausedRef.current,
+        captionOnly: document.activeElement?.id === 'photo-caption',
+      });
+      if (heard.command) await runCommand(heard.command);
+      recordRef.current = heard.record;
+      setSaved(heard.record);
+      await trackedSave(() => db.saveSession(heard.record));
+      setLines(feedLines(heard.record));
+      setHasContent(entryHasContent(heard.record));
+      setTimers(heard.record.timers);
+      return;
+    }
+    if (decision.command) await runCommand(decision.command);
+    if (decision.paragraph) await saveParagraph(decision.paragraph);
+  }
+
+  ingestRef.current = ingest;
 
   async function consume(keep: boolean) {
     if (clipLock.current) return;
     clipLock.current = true;
     try {
       const taken = recorderRef.current.takeSamples();
+      if (requireStart()) {
+        if (!keep) {
+          listeningRef.current = false;
+          setListening(false);
+          await recorderRef.current.stop();
+        }
+        if (taken.samples.length >= taken.sampleRate * 0.25) {
+          const audio = resampleFloat32(taken.samples, taken.sampleRate, 16_000);
+          const chosen = speechModelById(await db.getSetting('whisperModel'));
+          const readyKey = chosen.id === 'tiny' ? 'whisperReady' : `whisperReady:${chosen.id}`;
+          const ready = (await db.getSetting(readyKey)) === '1';
+          if (!ready) setStatus('Download a speech model in Settings to turn speech into text.');
+          else {
+            const speech = await transcribeSamples(audio, buildAsrPrompt(vocabRef.current), chosen.id);
+            const text = speech.segments.map((segment) => segment.text).join(' ').trim();
+            if (text) await ingest(text);
+          }
+        }
+        return;
+      }
       if (!keep) {
         listeningRef.current = false;
         setListening(false);
@@ -359,7 +724,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   }
 
   useEffect(() => {
-    if (!bench) return;
+    if (!bench && !listening) return;
     let cancelled = false;
     let active: { release: () => Promise<void> } | null = null;
     const wakeLock = (navigator as Navigator & { wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock;
@@ -387,13 +752,18 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       document.removeEventListener('visibilitychange', onVisible);
       void active?.release();
     };
-  }, [bench]);
+  }, [bench, listening]);
 
   useEffect(() => {
     const onHeard = (event: Event) => {
       const text = (event as CustomEvent<string>).detail;
+      if (!text) return;
+      if (requireStart()) {
+        void ingestRef.current(text);
+        return;
+      }
       const current = recordRef.current;
-      if (!current || !text) return;
+      if (!current) return;
       const now = new Date().toISOString();
       const heard = interpretHeard(current, {
         rawText: text,
@@ -520,9 +890,26 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   }, [db, timers]);
 
   function toggle() {
-    if (listeningRef.current) void finish();
-    else void begin();
+    if (writingRef.current) void closeGate();
+    else void startWriting();
   }
+
+  function toggleListen() {
+    if (listeningRef.current) void stopListening();
+    else {
+      writingRef.current = !requireStart();
+      setWriting(writingRef.current);
+      void begin();
+    }
+  }
+
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden' && listeningRef.current) void interrupt();
+    };
+    document.addEventListener('visibilitychange', onHide);
+    return () => document.removeEventListener('visibilitychange', onHide);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -536,16 +923,22 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  sectionRef.current = section;
   const clock = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  const chrome = recordingChrome({ listening, bench });
+  const chrome = recordingChrome({ listening: writing, bench });
+  const phase = interrupted ? 'interrupted' : writing ? 'recording' : listening ? 'listening' : 'off';
+  const phaseLabel = phase === 'recording' ? 'Recording' : phase === 'listening' ? 'Listening' : phase === 'interrupted' ? 'Listening stopped — tap to resume' : 'Off';
 
   return (
-    <main className={listening ? 'page record-page is-recording' : 'page record-page'} id="record-screen">
+    <main className={writing ? 'page record-page is-recording' : 'page record-page'} id="record-screen">
       <header className="page-head tight">
         {chrome.showTools ? (
           <button type="button" className="text-btn" onClick={() => { if (listeningRef.current) void finish(); go({ name: 'home' }); }}>‹ Notebook</button>
         ) : null}
-        <p className={listening ? 'eyebrow live-label' : 'eyebrow'}><i /> {listening ? 'Recording' : 'Ready'}</p>
+        <p className={`listen-state ${phase}`} role="status">
+          <i aria-hidden="true" />
+          <span>{phaseLabel}</span>
+        </p>
         <h1>
           {editingTitle && chrome.showTools ? (
             <input
@@ -565,7 +958,8 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
         </h1>
         {chrome.showTools ? <p className="subhead">{subtitle(entryId, templateName, title)}</p> : null}
       </header>
-      <p className="timer" role="timer" aria-label={listening ? `Recording time ${clock}` : 'Recording time'}>{listening ? clock : '00:00'}</p>
+      <p className="timer" role="timer" aria-label={writing ? `Recording time ${clock}` : 'Recording time'}>{writing ? clock : '00:00'}</p>
+      <button type="button" className="text-btn" onClick={() => setHelpOpen(true)}>What can I say</button>
       {chrome.showTools ? (
         <div className={listening ? 'wave live' : 'wave'} aria-hidden="true">
           {levels.map((height, index) => <span key={index} style={listening ? { height } : undefined} />)}
@@ -632,6 +1026,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       ) : null}
       {bench ? (
         <section className="bench-screen" id="bench-mode">
+          <p className={`listen-state ${phase}`} role="status"><i aria-hidden="true" /><span>{phaseLabel}</span></p>
           <p className="eyebrow">Bench mode {wake === 'on' ? '· screen awake' : wake === 'off' ? '· screen may sleep' : ''}</p>
           <p className="bench-progress">{protocolSteps.length ? `${stepIndex + 1} of ${protocolSteps.length}` : 'No steps'}</p>
           {chip ? <p className="command-chip" role="status">{chip}</p> : null}
@@ -651,16 +1046,31 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
           ) : null}
         </section>
       ) : null}
-      <div className={listening ? 'record-dock recording' : 'record-dock'}>
+      <input id="entry-photo-voice" className="sr" type="file" accept="image/*" aria-label="Photo" onChange={(event) => { void onPhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+      <div className={writing ? 'record-dock recording' : 'record-dock'}>
+        <button type="button" id="listen-toggle" className={listening ? 'btn quiet' : 'btn primary'} onClick={toggleListen}>
+          {interrupted ? 'Resume' : listening ? 'Stop listening' : 'Listen'}
+        </button>
         {chrome.showRecord ? (
-          <button type="button" id="record-toggle" className={listening ? 'record-go stop' : 'record-go'} aria-label={listening ? 'Stop' : 'Record'} onClick={toggle}>
-            {listening ? <span className="tab-record-square" /> : <span className="tab-record-dot" />}
+          <button type="button" id="record-toggle" className={writing ? 'record-go stop' : 'record-go'} aria-label={writing ? 'Stop' : 'Record'} onClick={toggle}>
+            {writing ? <span className="tab-record-square" /> : <span className="tab-record-dot" />}
           </button>
         ) : null}
         {chrome.showSign ? (
           <button type="button" id="record-sign" className="btn primary" disabled={!hasContent} onClick={() => { if (sessionId) go({ name: 'review', id: sessionId }); }}>Sign</button>
         ) : null}
       </div>
+      {helpOpen ? (
+        <div className="sheet-backdrop" onClick={() => setHelpOpen(false)}>
+          <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="command-sheet-title" onClick={(event) => event.stopPropagation()}>
+            <h2 id="command-sheet-title">What you can say</h2>
+            <ul className="command-list">
+              {VOICE_COMMAND_HELP.map((line) => <li key={line}>{line}</li>)}
+            </ul>
+            <button type="button" className="btn quiet" onClick={() => setHelpOpen(false)}>Close</button>
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }

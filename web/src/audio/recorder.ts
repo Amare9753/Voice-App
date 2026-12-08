@@ -6,12 +6,15 @@ export class BenchRecorder {
   private chunks: Float32Array[] = [];
   sampleRate = 48_000;
 
-  async start(onFrame: (frame: Float32Array, sampleRate: number) => void): Promise<void> {
+  async start(onFrame: (frame: Float32Array, sampleRate: number) => void, onEnded?: () => void): Promise<void> {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('This browser does not expose the microphone.');
     }
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    });
+    this.stream.getAudioTracks().forEach((track) => {
+      track.onended = () => onEnded?.();
     });
     const Context = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Context) throw new Error('This browser cannot record audio.');
@@ -32,6 +35,11 @@ export class BenchRecorder {
     this.source.connect(this.node);
     this.node.connect(silent);
     silent.connect(this.context.destination);
+  }
+
+  pendingSeconds(): number {
+    const length = this.chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+    return length / Math.max(1, this.sampleRate);
   }
 
   takeSamples(): { samples: Float32Array; sampleRate: number } {
