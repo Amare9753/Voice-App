@@ -111,7 +111,7 @@ describe('empty states', () => {
 });
 
 describe('version', () => {
-  it('is 0.13.0', () => {
-    expect(APP_VERSION).toBe('0.13.0');
+  it('is 0.13.1', () => {
+    expect(APP_VERSION).toBe('0.13.1');
   });
 });
