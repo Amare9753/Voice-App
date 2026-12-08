@@ -1026,6 +1026,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       ) : null}
       {bench ? (
         <section className="bench-screen" id="bench-mode">
+          <p className={`listen-state ${phase}`} role="status"><i aria-hidden="true" /><span>{phaseLabel}</span></p>
           <p className="eyebrow">Bench mode {wake === 'on' ? '· screen awake' : wake === 'off' ? '· screen may sleep' : ''}</p>
           <p className="bench-progress">{protocolSteps.length ? `${stepIndex + 1} of ${protocolSteps.length}` : 'No steps'}</p>
           {chip ? <p className="command-chip" role="status">{chip}</p> : null}
@@ -1045,7 +1046,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
           ) : null}
         </section>
       ) : null}
-      <input id="entry-photo-voice" className="sr" type="file" accept="image/*" onChange={(event) => { void onPhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+      <input id="entry-photo-voice" className="sr" type="file" accept="image/*" aria-label="Photo" onChange={(event) => { void onPhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
       <div className={writing ? 'record-dock recording' : 'record-dock'}>
         <button type="button" id="listen-toggle" className={listening ? 'btn quiet' : 'btn primary'} onClick={toggleListen}>
           {interrupted ? 'Resume' : listening ? 'Stop listening' : 'Listen'}
