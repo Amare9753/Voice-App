@@ -6,6 +6,7 @@ import { interpretHeard } from '@core/domain/heard';
 import { findStep } from '@core/domain/protocol';
 import { addTimer, deleteUtterance, editPhotoCaption, reconcileTimers, renameSession, setSectionLock, settleLatestTimer } from '@core/domain/session';
 import { commitSegment, joinDictation, openGate, receiveUtterance, scratchLastParagraph, undoSnapshot } from '@core/domain/voiceControl';
+import { reduceVoice, voiceIndicator, type VoicePhase, type VoiceSurface } from '@core/domain/voiceState';
 import { parseSpokenTable } from '@core/domain/spokenTable';
 import { floatToPcm16 } from '@core/domain/wav';
 import { recordingChrome } from '@core/domain/presentation';
@@ -47,6 +48,7 @@ const IDLE_LEVEL = 3;
 export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   const db = useNotebook();
   const [section, setSection] = useState<ElnSectionId>('objective');
+  const [phase, setPhase] = useState<VoicePhase>('off');
   const [listening, setListening] = useState(false);
   const [writing, setWriting] = useState(false);
   const [interrupted, setInterrupted] = useState(false);
@@ -81,6 +83,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   const vocabRef = useRef<VocabularyEntry[]>([]);
   const recorderRef = useRef(new BenchRecorder());
   const listeningRef = useRef(false);
+  const phaseRef = useRef<VoicePhase>('off');
   const writingRef = useRef(false);
   const gateRef = useRef(openGate(typeof localStorage === 'undefined' || localStorage.getItem('voice-require-start') !== '0'));
   const undoRef = useRef<SessionRecord[]>([]);
@@ -173,22 +176,11 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   async function begin() {
     if (listeningRef.current || !recordRef.current || recordRef.current.status === 'signed') return;
     try {
-      listeningRef.current = true;
-      setListening(true);
-      setInterrupted(false);
       const writingNow = writingRef.current || !requireStart();
-      if (!requireStart()) {
-        writingRef.current = true;
-        setWriting(true);
-        gateRef.current = { requireStart: false, writing: true, chunks: [] };
-      }
-      setStatus(writingNow ? 'Recording' : 'Listening');
-      if (!writingRef.current) {
-        announce('Listening. Commands only.');
-      } else if (!requireStart()) {
-        cue('start');
-        announce('Recording started');
-      }
+      if (!requireStart()) gateRef.current = { requireStart: false, writing: true, chunks: [] };
+      publish(reduceVoice('off', writingNow ? 'start-recording' : 'listen'));
+      if (writingNow) cue('start');
+      else announce('Listening. Commands only.');
       const current = recordRef.current;
       if (current) void trackedSave(() => db.saveSession(current));
       vadRef.current = INITIAL_VAD;
@@ -212,8 +204,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
         if (vad.speechEnded || recorderRef.current.pendingSeconds() > 12) void consume(true);
       }, () => { void interrupt(); });
     } catch (error) {
-      listeningRef.current = false;
-      setListening(false);
+      publish(reduceVoice('listening', 'stop-listening'));
       setStatus(error instanceof Error ? error.message : 'Microphone unavailable.');
     }
   }
@@ -231,56 +222,58 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
     if (current) undoRef.current = [...undoRef.current.slice(-19), current];
   }
 
+  function publish(view: VoiceSurface) {
+    phaseRef.current = view.phase;
+    setPhase(view.phase);
+    const live = view.phase === 'listening' || view.phase === 'recording';
+    listeningRef.current = live;
+    writingRef.current = view.phase === 'recording';
+    setListening(live);
+    setWriting(view.phase === 'recording');
+    setInterrupted(view.phase === 'paused-needs-tap');
+    setStatus(view.indicator);
+    if (view.banner) {
+      setChip(view.banner);
+      flash(view.banner);
+      window.setTimeout(() => setChip((current) => (current === view.banner ? null : current)), 2800);
+    }
+  }
+
   async function interrupt() {
-    if (!listeningRef.current && !writingRef.current) return;
+    if (phaseRef.current === 'off' || phaseRef.current === 'paused-needs-tap') return;
     const partial = joinDictation(gateRef.current.chunks);
-    listeningRef.current = false;
-    writingRef.current = false;
-    setListening(false);
-    setWriting(false);
-    setInterrupted(true);
     gateRef.current = { ...gateRef.current, writing: false, chunks: [] };
     await recorderRef.current.stop();
+    publish(reduceVoice(phaseRef.current, 'interrupt'));
     if (partial) await saveParagraph(partial);
-    setStatus('Listening stopped — tap to resume');
-    announce('Listening stopped. Tap to resume.');
   }
 
   async function stopListening() {
     if (writingRef.current) await closeGate();
-    const was = listeningRef.current;
-    listeningRef.current = false;
-    setListening(false);
-    setInterrupted(false);
-    if (was) await recorderRef.current.stop();
-    setStatus('Off');
-    announce('Listening stopped');
+    if (listeningRef.current) await recorderRef.current.stop();
+    publish(reduceVoice(phaseRef.current === 'paused-needs-tap' ? 'listening' : phaseRef.current, 'stop-listening'));
   }
 
   async function startWriting() {
+    if (listeningRef.current) {
+      gateRef.current = { requireStart: requireStart(), writing: true, chunks: [] };
+      publish(reduceVoice('listening', 'start-recording'));
+      cue('start');
+      return;
+    }
     writingRef.current = true;
-    setWriting(true);
-    setInterrupted(false);
     gateRef.current = { requireStart: requireStart(), writing: true, chunks: [] };
-    cue('start');
-    announce('Recording');
-    flash('Recording');
-    setStatus('Recording');
-    if (!listeningRef.current) await begin();
+    await begin();
   }
 
   async function closeGate() {
     await consume(true);
-    if (!writingRef.current) return;
+    if (phaseRef.current !== 'recording') return;
     const decision = receiveUtterance(gateRef.current, 'stop recording', localStorage.getItem('voice-commands') !== '0');
     gateRef.current = decision.gate;
-    writingRef.current = false;
-    setWriting(false);
     if (decision.paragraph) await saveParagraph(decision.paragraph);
+    publish(reduceVoice('recording', 'stop-recording'));
     cue('stop');
-    announce('Recording stopped');
-    flash('Stopped');
-    if (listeningRef.current) announce('Listening. Commands only.');
   }
 
   async function saveParagraph(text: string) {
@@ -333,26 +326,24 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   }
 
   async function runCommand(command: NonNullable<ReturnType<typeof receiveUtterance>['command']>) {
-    const chipText = commandChip(command);
-    setChip(chipText);
-    flash(chipText);
-    cue(command.type === 'start-recording' ? 'start' : command.type === 'stop-recording' ? 'stop' : command.type === 'start-timer' || command.type === 'cancel-timer' ? 'timer' : 'command');
     if (command.type === 'start-recording') {
-      writingRef.current = true;
-      setWriting(true);
-      announce('Recording');
+      publish(reduceVoice(phaseRef.current === 'recording' ? 'recording' : 'listening', 'start-recording'));
+      cue('start');
       return;
     }
     if (command.type === 'stop-recording') {
-      writingRef.current = false;
-      setWriting(false);
-      announce('Recording stopped');
+      publish(reduceVoice(phaseRef.current, 'stop-recording'));
+      cue('stop');
       return;
     }
     if (command.type === 'stop-listening') {
       await stopListening();
       return;
     }
+    const chipText = commandChip(command);
+    setChip(chipText);
+    flash(chipText);
+    cue(command.type === 'start-timer' || command.type === 'cancel-timer' ? 'timer' : 'command');
     if (command.type === 'next-step') {
       const label = moveStep(1);
       if (label) announce(`Step changed. ${label}`);
@@ -663,11 +654,11 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       if (heard.command?.type === 'stop-recording') {
         pausedRef.current = false;
         setPaused(false);
-        listeningRef.current = false;
-        setListening(false);
         await recorderRef.current.stop();
+        publish(reduceVoice('recording', 'stop-listening'));
+        continue;
       }
-      if (!chipText && heard.chip) chipText = heard.chip;
+      if (!chipText && heard.chip && heard.chip !== 'Stopped') chipText = heard.chip;
     }
     recordRef.current = next;
     setSaved(next);
@@ -688,7 +679,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       } else announce(said);
       window.setTimeout(() => setChip((current) => (current === chipText ? null : current)), 2800);
     }
-    setStatus(chipText ?? (notice || 'Saved on this phone'));
+    if (!chipText) setStatus(voiceIndicator(phaseRef.current));
   }
 
   function stepNumber(): string | null {
@@ -926,8 +917,8 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
   sectionRef.current = section;
   const clock = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   const chrome = recordingChrome({ listening: writing, bench });
-  const phase = interrupted ? 'interrupted' : writing ? 'recording' : listening ? 'listening' : 'off';
-  const phaseLabel = phase === 'recording' ? 'Recording' : phase === 'listening' ? 'Listening' : phase === 'interrupted' ? 'Listening stopped — tap to resume' : 'Off';
+  const phaseLabel = voiceIndicator(phase);
+  const phaseClass = phase === 'paused-needs-tap' ? 'interrupted' : phase;
 
   return (
     <main className={writing ? 'page record-page is-recording' : 'page record-page'} id="record-screen">
@@ -935,7 +926,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
         {chrome.showTools ? (
           <button type="button" className="text-btn" onClick={() => { if (listeningRef.current) void finish(); go({ name: 'home' }); }}>‹ Notebook</button>
         ) : null}
-        <p className={`listen-state ${phase}`} role="status">
+        <p className={`listen-state ${phaseClass}`} role="status">
           <i aria-hidden="true" />
           <span>{phaseLabel}</span>
         </p>
@@ -1026,7 +1017,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       ) : null}
       {bench ? (
         <section className="bench-screen" id="bench-mode">
-          <p className={`listen-state ${phase}`} role="status"><i aria-hidden="true" /><span>{phaseLabel}</span></p>
+          <p className={`listen-state ${phaseClass}`} role="status"><i aria-hidden="true" /><span>{phaseLabel}</span></p>
           <p className="eyebrow">Bench mode {wake === 'on' ? '· screen awake' : wake === 'off' ? '· screen may sleep' : ''}</p>
           <p className="bench-progress">{protocolSteps.length ? `${stepIndex + 1} of ${protocolSteps.length}` : 'No steps'}</p>
           {chip ? <p className="command-chip" role="status">{chip}</p> : null}
@@ -1049,7 +1040,7 @@ export function RecordScreen({ sessionId }: { sessionId: string | null }) {
       <input id="entry-photo-voice" className="sr" type="file" accept="image/*" aria-label="Photo" onChange={(event) => { void onPhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
       <div className={writing ? 'record-dock recording' : 'record-dock'}>
         <button type="button" id="listen-toggle" className={listening ? 'btn quiet' : 'btn primary'} onClick={toggleListen}>
-          {interrupted ? 'Resume' : listening ? 'Stop listening' : 'Listen'}
+          {phase === 'paused-needs-tap' ? 'Resume' : listening ? 'Stop listening' : 'Listen'}
         </button>
         {chrome.showRecord ? (
           <button type="button" id="record-toggle" className={writing ? 'record-go stop' : 'record-go'} aria-label={writing ? 'Stop' : 'Record'} onClick={toggle}>
